@@ -1,0 +1,21 @@
+name: KimiRC checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and test dependencies
+        run: bash scripts/dev.sh setup
+      - name: Protocol and package checks
+        run: bash scripts/dev.sh test
+      - name: Native 320x170 interface checks
+        run: bash scripts/dev.sh smoke
+      - name: Build ARM64 package
+        run: bash scripts/dev.sh package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KimiRC-package
+          path: dist/*.deb

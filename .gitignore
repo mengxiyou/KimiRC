@@ -1,0 +1,13 @@
+.cache/
+build/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+!.env.example
+connection.json
+cookies.sqlite*
+native-auth.json
+.native-auth-*

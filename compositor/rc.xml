@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <focus><followMouse>no</followMouse><raiseOnFocus>no</raiseOnFocus></focus>
+  <keyboard><repeatRate>25</repeatRate><repeatDelay>600</repeatDelay></keyboard>
+  <mouse><doubleClickTime>500</doubleClickTime></mouse>
+  <windowRules>
+    <windowRule title="KimiRC">
+      <action name="HideCursor" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

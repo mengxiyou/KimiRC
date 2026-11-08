@@ -1,0 +1,72 @@
+{
+  "checked_at": "2026-11-08",
+  "repository": "https://github.com/MoonshotAI/kimi-code",
+  "commit": "eb2035f3cad57cc12d4d5082ec626f7f0ea5f651",
+  "adapter": "native-gtk-conversation-v2",
+  "reference_version": "2.5.2",
+  "compatibility_references": [
+    {
+      "version": "2.4.1",
+      "commit": "2c73f3f50af4fa7f2540ca0d2e33b07a1408e3a7",
+      "paths": [
+        "packages/kap-server/src/protocol/ws-control.ts",
+        "packages/transcript/src/contract/schema.ts",
+        "packages/transcript/src/ops/apply.ts",
+        "packages/kap-server/src/routes/transcript.ts",
+        "packages/transcript/src/pagination/paginate.ts",
+        "packages/kap-server/src/routes/workspaceFs.ts",
+        "packages/agent-core-v2/src/app/hostFolderBrowser/hostFolderBrowser.ts",
+        "packages/agent-core-v2/src/app/hostFolderBrowser/hostFolderBrowserService.ts",
+        "packages/kap-server/src/transport/ws/v1/wsConnectionV1.ts",
+        "packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts",
+        "packages/kap-server/src/routes/sessions.ts",
+        "packages/agent-core-v2/src/app/sessionManager/sessionManagerService.ts",
+        "packages/kap-server/src/routes/sessionAgentConfig.ts",
+        "packages/kap-server/src/routes/modelCatalog.ts",
+        "packages/kap-server/src/routes/config.ts",
+        "packages/kap-server/src/protocol/session.ts",
+        "packages/agent-core-v2/src/app/sessionLegacy/sessionLegacyService.ts",
+        "packages/agent-core-v2/src/llm-adapter/model/catalog.ts",
+        "packages/agent-core-v2/src/llm-adapter/model/thinking.ts",
+        "apps/kimi-code/src/tui/utils/permission-mode.ts",
+        "apps/kimi-code/src/tui/utils/thinking-config.ts",
+        "packages/kap-server/src/protocol/rest-modelCatalog.ts",
+        "packages/kap-server/src/protocol/rest-config.ts"
+      ]
+    }
+  ],
+  "references": [
+    "packages/oauth/src/constants.ts",
+    "packages/oauth/src/oauth.ts",
+    "packages/remote-control/src/device-client.ts",
+    "packages/kap-server/src/protocol/ws-control.ts",
+    "packages/kap-server/src/protocol/ws-agent.ts",
+    "packages/kap-server/src/protocol/conversation.ts",
+    "packages/kap-server/src/routes/conversation.ts",
+    "packages/kap-server/src/routes/workspaceFs.ts",
+    "packages/agent-core-v2/src/app/hostFolderBrowser/hostFolderBrowser.ts",
+    "packages/kap-server/src/protocol/session.ts",
+    "packages/kap-server/src/routes/sessions.ts",
+    "packages/kap-server/src/transport/ws/v1/wsConnectionV1.ts",
+    "packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts",
+    "packages/kap-server/src/protocol/rest-prompt.ts",
+    "packages/kap-server/src/protocol/interaction.ts",
+    "packages/kap-server/src/protocol/approval.ts",
+    "packages/kap-server/src/routes/sessionAgentConfig.ts",
+    "packages/kap-server/src/routes/modelCatalog.ts",
+    "packages/kap-server/src/protocol/rest-session.ts"
+  ],
+  "relay": "https://code-rc.kimi.com",
+  "oauth_host": "https://auth.kimi.com",
+  "pinyin": {
+    "repository": "https://github.com/libpinyin/libpinyin",
+    "runtime": "libpinyin.so.15",
+    "tested_version": "2.8.1",
+    "references": [
+      "src/pinyin.h",
+      "src/pinyin.cpp"
+    ],
+    "distribution": "System Debian/Ubuntu packages; no library or dictionary copied into this repository"
+  },
+  "notes": "Official implementation references, not a stable public API guarantee. Both supported dialects use protocol_version 2; known hello fields select the subscription and REST history shape. Authenticated transcript latest/older history has been verified read-only; the conversation dialect is covered by synthetic HTTP/WS tests. Unknown formats fail closed."
+}
