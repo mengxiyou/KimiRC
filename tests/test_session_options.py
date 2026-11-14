@@ -52,6 +52,13 @@ class SessionOptionsTest(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             options.validate(dict(model='plain', thinking='high', permission_mode='manual'))
 
+    def test_last_defaults_apply_only_available_remote_values(self):
+        options = SessionOptions(options_data(CATALOG, {}))
+        options.apply_last(dict(model='flexible', thinking='high', permission_mode='yolo', display_mode='detailed'))
+        self.assertEqual(options.values, dict(model='flexible', thinking='high', permission_mode='yolo'))
+        options.apply_last(dict(model='retired', thinking='custom', permission_mode='invalid'))
+        self.assertEqual(options.values, dict(model='flexible', thinking='high', permission_mode='yolo'))
+
     def test_invalid_or_unbounded_remote_fields_fail_closed(self):
         for value in [dict(permission_mode='yes'), dict(model='x\nsecret'), dict(thinking=42), dict(yolo=True)]:
             with self.assertRaises(ProtocolError):

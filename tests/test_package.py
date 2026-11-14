@@ -60,6 +60,12 @@ class DevicePackageTest(unittest.TestCase):
                                  "usr/share/kimi-remote/src/startup.py",
                                  "usr/share/kimi-remote/src/app_info.py",
                                  "usr/share/kimi-remote/src/device_launcher.py",
+                                 "usr/share/kimi-remote/compositor/autostart",
+                                 "usr/share/kimi-remote/compositor/environment",
+                                 "usr/share/kimi-remote/compositor/rc.xml",
+                                 "usr/share/kimi-remote/xkb/keycodes/kimi",
+                                 "usr/share/kimi-remote/xkb/rules/kimi",
+                                 "usr/share/kimi-remote/xkb/symbols/kimi",
                                  "usr/share/APPLaunch/applications/kimi-remote.desktop",
                                  "usr/share/kimi-remote/desktop/kimi-remote.desktop"} <= names)
                 script = archive.extractfile("./usr/bin/kimi-remote").read().decode()

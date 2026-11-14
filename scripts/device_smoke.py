@@ -279,18 +279,31 @@ def check_mode(mode, output):
 
             capture(f'{mode}-read')
             if mode == 'demo':
+                key_left, key_right = 44, 46  # bare Z/C aliases for Cardputer left/right
                 key_event(keyboard, 8)  # 7: settings on home
                 time.sleep(.5)
                 capture('demo-settings-system')
-                key_event(keyboard, 28)  # system -> Chinese
+                key_event(keyboard, key_right)  # Settings list: direct system -> Chinese.
                 time.sleep(.3)
-                key_event(keyboard, 28)  # Chinese -> English
+                capture('demo-settings-direct-right')
+                key_event(keyboard, key_left)  # Settings list: direct Chinese -> system.
+                time.sleep(.3)
+                capture('demo-settings-direct-left')
+                key_event(keyboard, 28)  # Enter opens language choices.
+                key_event(keyboard, key_right)  # system -> Chinese
+                time.sleep(.3)
+                key_event(keyboard, 28)  # Enter opens language choices again.
+                key_event(keyboard, key_right)  # Chinese -> English
                 time.sleep(.3)
                 key_event(keyboard, 108)  # Down: theme
-                key_event(keyboard, 28)  # dark -> white
+                key_event(keyboard, 28)  # Enter opens theme choices.
+                key_event(keyboard, key_right)  # dark -> white
                 time.sleep(.5)
                 capture('demo-settings-en-light')
                 key_event(keyboard, 108)  # Send key
+                key_event(keyboard, 108)  # Default input method
+                key_event(keyboard, 108)  # Display mode
+                key_event(keyboard, key_right)  # compact -> detailed
                 key_event(keyboard, 108)  # About
                 key_event(keyboard, 28)
                 time.sleep(.4)
@@ -302,27 +315,39 @@ def check_mode(mode, output):
                 capture('demo-home-en-light')
                 key_event(keyboard, 8)  # 7: settings
                 time.sleep(.3)
-                key_event(keyboard, 28)  # English -> system
+                key_event(keyboard, 28)  # Enter opens language choices.
+                key_event(keyboard, key_right)  # English -> system
                 time.sleep(.3)
-                key_event(keyboard, 28)  # system -> Chinese
+                key_event(keyboard, 28)  # Enter opens language choices.
+                key_event(keyboard, key_right)  # system -> Chinese
                 time.sleep(.3)
                 key_event(keyboard, 108)
-                key_event(keyboard, 28)  # white -> dark
+                key_event(keyboard, key_left)  # white -> dark
                 time.sleep(.5)
                 capture('demo-settings-zh-dark')
                 preferences = json.loads((config / 'kimi-remote/preferences.json').read_text())
-                if preferences != {'language': 'zh', 'theme': 'dark', 'send_key': 'enter'}:
+                if preferences != {'language': 'zh', 'theme': 'dark', 'send_key': 'enter',
+                                   'input_method': 'english', 'display_mode': 'detailed',
+                                   'session_modes': {}, 'last_session_config': {}}:
                     raise RuntimeError('Keyboard settings did not persist')
                 key_event(keyboard, 108)  # Down: send key
-                key_event(keyboard, 28)  # Enter -> Ctrl+Enter
+                key_event(keyboard, key_right)  # Enter -> Ctrl+Enter
                 time.sleep(.3)
                 if json.loads((config / 'kimi-remote/preferences.json').read_text())['send_key'] != 'ctrl_enter':
                     raise RuntimeError('Send key setting did not change')
                 capture('demo-settings-send-key')
-                key_event(keyboard, 28)  # Restore default Enter sending.
+                key_event(keyboard, 28)  # Enter opens the send-key choices.
+                key_event(keyboard, key_left)  # Restore default Enter sending.
                 time.sleep(.3)
+                key_event(keyboard, 108)  # Default input method
+                key_event(keyboard, key_right)  # English -> pinyin
+                key_event(keyboard, 28)  # Enter opens the input choices.
+                key_event(keyboard, key_left)  # pinyin -> English
+                key_event(keyboard, 108)  # Display mode
+                key_event(keyboard, key_left)  # detailed -> compact
+                key_event(keyboard, key_right)  # compact -> detailed
                 key_event(keyboard, 108)  # About
-                key_event(keyboard, 28)
+                key_event(keyboard, 28)  # Open About.
                 time.sleep(.4)
                 capture('demo-about-zh-dark')
                 key_event(keyboard, 1)
@@ -362,24 +387,7 @@ def check_mode(mode, output):
                 key_event(keyboard, 7)  # choose, without creating a session
                 time.sleep(1)
                 capture('demo-session-options')
-                key_event(keyboard, 7)  # Review settings before creation.
-                time.sleep(.3)
-                capture('demo-directory-confirm')
-                key_event(keyboard, 1)  # cancel confirmation
-                time.sleep(.3)
-                key_event(keyboard, 1)  # Settings -> directories.
-                time.sleep(.3)
-                for _ in range(5):  # apps -> project -> /demo -> / -> home -> sessions
-                    key_event(keyboard, 5)
-                    time.sleep(.5)
-                key_event(keyboard, 7)  # Create an isolated synthetic empty session
-                time.sleep(.5)
-                key_event(keyboard, 28)  # Project folder
-                time.sleep(.5)
-                key_event(keyboard, 7)  # Confirm folder page
-                time.sleep(.7)
-                key_event(keyboard, 7)  # Review config
-                key_event(keyboard, 28)  # Explicit synthetic create
+                key_event(keyboard, 28)  # Enter directly creates the synthetic session.
                 time.sleep(1)
                 capture('demo-empty-session')
                 key_event(keyboard, 7)  # Input is available immediately
@@ -394,24 +402,19 @@ def check_mode(mode, output):
                 capture('demo-thread')
                 key_event(keyboard, 10)  # 9: existing session config.
                 time.sleep(.7)
+                key_event(keyboard, key_right)  # Options page: direct next model.
+                time.sleep(.5)
+                capture('demo-options-direct-right')
+                key_event(keyboard, key_left)  # Restore the original model.
+                time.sleep(.5)
+                capture('demo-options-direct-left')
                 key_event(keyboard, 108)
-                key_event(keyboard, 28)  # Thinking picker
-                key_event(keyboard, 108)  # high -> max
-                key_event(keyboard, 28)
+                key_event(keyboard, key_right)  # high -> max
                 key_event(keyboard, 108)
-                key_event(keyboard, 28)  # Permission picker
-                key_event(keyboard, 108)  # manual -> yolo
+                key_event(keyboard, key_right)  # manual -> yolo
                 time.sleep(.3)
                 capture('demo-permission-choice')
-                key_event(keyboard, 28)
-                key_event(keyboard, 7)  # Review, then cancel to settings.
-                time.sleep(.3)
-                capture('demo-config-confirm')
-                key_event(keyboard, 1)
-                key_event(keyboard, 7)
-                key_event(keyboard, 28)  # Save synthetic session settings only.
-                time.sleep(.7)
-                key_event(keyboard, 10)
+                key_event(keyboard, 28)  # Enter directly saves and returns to the thread.
                 time.sleep(.7)
                 capture('demo-config-saved')
                 key_event(keyboard, 1)
@@ -475,6 +478,12 @@ def check_mode(mode, output):
                     time.sleep(.1)
                 time.sleep(.5)
                 capture('demo-pinyin')
+                key_event(keyboard, key_right)  # Dynamic candidate page: next page.
+                time.sleep(.5)
+                capture('demo-pinyin-next')
+                key_event(keyboard, key_left)  # Return to the first page.
+                time.sleep(.5)
+                capture('demo-pinyin-first-again')
                 key_event(keyboard, 57)  # commit first candidate, never send
                 time.sleep(.5)
                 capture('demo-chinese')

@@ -39,7 +39,7 @@ def history_page(data, dialect):
     ordinal = None
     total = 0
 
-    def add(key, role, value):
+    def add(key, role, value, role_kind=None):
         nonlocal total
         body = text(value)
         block = role + "\n" + (body or "…")
@@ -49,7 +49,7 @@ def history_page(data, dialect):
         blocks.append(block)
         if len(entries) == MAX_HISTORY_ITEMS:
             raise ProtocolError(t("单轮历史条目过多，请在电脑端查看"))
-        entries.append(entry(key, role, body))
+        entries.append(entry(key, role, body, role=role_kind))
 
     if dialect == "transcript":
         if data.get("agent_id") != "main" or not isinstance(data.get("items"), list):
@@ -66,7 +66,7 @@ def history_page(data, dialect):
             prompt_frame = any(f.get("kind") == "text" and f.get("role") == "user" and f.get("text") == turn.get("prompt")
                                for step in turn.get("steps", []) for f in step.get("frames", []))
             if turn.get("prompt") and not prompt_frame:
-                add((tid, "prompt"), t("你"), turn["prompt"])
+                add((tid, "prompt"), t("你"), turn["prompt"], "user_message")
             for si, step in enumerate(turn.get("steps", [])):
                 for fi, frame in enumerate(step.get("frames", [])):
                     kind = frame.get("kind")
@@ -74,9 +74,10 @@ def history_page(data, dialect):
                     if kind in ("text", "thinking"):
                         if frame.get("role") not in (None, "user", "assistant"):
                             continue
-                        add(key, t("思考") if kind == "thinking" else t("你") if frame.get("role") == "user" else "Kimi", frame.get("text", ""))
+                        role_kind = "reasoning" if kind == "thinking" else "user_message" if frame.get("role") == "user" else "assistant_message"
+                        add(key, t("思考") if kind == "thinking" else t("你") if frame.get("role") == "user" else "Kimi", frame.get("text", ""), role_kind)
                     elif kind == "tool":
-                        add(key, t("工具 · ") + text(frame.get("name", "")), "\n".join(text(frame[k]) for k in ("state", "input", "inputText", "output", "error") if k in frame))
+                        add(key, t("工具 · ") + text(frame.get("name", "")), "\n".join(text(frame[k]) for k in ("state", "input", "inputText", "output", "error") if k in frame), "tool_call")
     elif dialect == "conversation":
         if not isinstance(data.get("turns"), list):
             raise ProtocolError(t("历史正文格式不兼容"))
@@ -92,9 +93,9 @@ def history_page(data, dialect):
                 kind = item.get("type")
                 key = (tid, item.get("item_id", str(index)))
                 if kind in ("user_message", "assistant_message", "reasoning"):
-                    add(key, {"user_message": t("你"), "assistant_message": "Kimi", "reasoning": t("思考")}[kind], item.get("text", ""))
+                    add(key, {"user_message": t("你"), "assistant_message": "Kimi", "reasoning": t("思考")}[kind], item.get("text", ""), kind)
                 elif kind == "tool_call":
-                    add(key, t("工具 · ") + text(item.get("name", "")), "\n".join(text(item[k]) for k in ("stage", "input", "input_text", "output", "error") if k in item))
+                    add(key, t("工具 · ") + text(item.get("name", "")), "\n".join(text(item[k]) for k in ("stage", "input", "input_text", "output", "error") if k in item), "tool_call")
     else:
         raise ProtocolError(t("历史协议不兼容"))
     if data["has_more"] and cursor is None:

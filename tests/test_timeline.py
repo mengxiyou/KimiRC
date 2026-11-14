@@ -53,6 +53,16 @@ class TimelineTest(unittest.TestCase):
         self.assertTrue(state.full)
         self.assertEqual(state.entries(), before)
 
+    def test_lazy_hydration_replaces_a_live_item_without_advancing_history_cursor(self):
+        state = Timeline()
+        state.update_live(dict(entries=[entry(('t', 'live'), 'Kimi', 'prefix', clipped=True)]))
+        state.prepend(page([entry(('t', 'old'), 'Kimi', 'old')], 0, False), {})
+        cursor = state.cursor
+        self.assertTrue(state.hydrate(entry(('t', 'live'), 'Kimi', 'complete body')))
+        self.assertEqual(state.cursor, cursor)
+        self.assertEqual([item['text'] for item in state.entries()], ['old', 'complete body'])
+        self.assertFalse(state.hydrate(entry(('t', 'live'), 'Kimi', 'shorter body')))
+
     def test_old_rest_and_live_share_ids_hide_system_and_do_not_import_approval(self):
         turn = dict(kind='turn', turnId='t', ordinal=1, state='completed', prompt='hello', steps=[dict(stepId='s', frames=[
             dict(frameId='u', kind='text', role='user', text='hello'),
@@ -89,6 +99,8 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(model.activity(), 'working')
         model.disconnected()
         self.assertEqual(model.activity(), 'disconnected')
+        model.apply(dict(type='turns', session_id='s', agent_id='main', turns=[]))
+        self.assertEqual(model.activity(), 'unknown')
 
     def test_system_turn_messages_are_hidden_in_snapshot_and_stream(self):
         model = Conversation('s')

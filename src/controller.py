@@ -1,6 +1,7 @@
 """One network thread; bounded commands and coalesced immutable UI snapshots."""
 from i18n import t
 import asyncio
+import concurrent.futures
 from collections import OrderedDict
 import threading
 
@@ -22,6 +23,32 @@ class Mailbox:
     def put(self, kind, **data):
         with self.lock:
             # At most one snapshot per kind; streaming cannot flood GTK's event queue.
+            if kind == "signed_out" and kind in self.messages:
+                previous = self.messages[kind]
+                # Coalescing must retain an explicit logout scope, while a
+                # later cancel-login event must not inherit an old failed
+                # write and report a false recovery warning.
+                if previous.get("logout"):
+                    data["logout"] = True
+                if previous.get("clear_preferences"):
+                    data["clear_preferences"] = True
+                reason = data.get("reason") or previous.get("reason")
+                if reason is None and (data.get("auth_invalid") or previous.get("auth_invalid")):
+                    reason = "auth_invalid"
+                if reason:
+                    data["reason"] = reason
+                if reason == "auth_invalid":
+                    preserve_write = previous.get("unconfirmed_write") and not data.get("unconfirmed_write")
+                    if preserve_write:
+                        data["unconfirmed_write"] = True
+                    for key in ("unconfirmed_write", "failed_action", "draft_text",
+                                "session_id", "created_session"):
+                        if previous.get(key) and (preserve_write or not data.get(key)):
+                            data[key] = previous[key]
+                else:
+                    for key in ("unconfirmed_write", "failed_action", "draft_text",
+                                "session_id", "created_session"):
+                        data.pop(key, None)
             self.messages[kind] = dict(kind=kind, **data)
 
     def drain(self):
@@ -32,6 +59,16 @@ class Mailbox:
 
 
 class Controller:
+    WRITE_ACTIONS = frozenset(("send", "create", "delete", "configure", "respond", "abort"))
+
+    @staticmethod
+    def _post_timeout_result(result, gate, abandoned):
+        with gate:
+            if result.done():
+                return result.result()
+            abandoned[0] = True
+        return False
+
     def __init__(self, demo=False, client_factory=RemoteClient):
         self.mail = Mailbox()
         self.demo = demo
@@ -51,17 +88,41 @@ class Controller:
         except asyncio.CancelledError:
             pass
         finally:
+            self.stopped = True
+            self.ready.clear()
             self.loop.run_until_complete(self.loop.shutdown_asyncgens())
             self.loop.close()
 
     def post(self, action, **data):
         if self.stopped or not self.ready.wait(0.2):
             return False
+        result = concurrent.futures.Future()
+        gate = threading.Lock()
+        abandoned = [False]
         def enqueue():
-            if not self.commands.full():
+            with gate:
+                if abandoned[0] or self.stopped or self.loop.is_closed():
+                    result.set_result(False)
+                    return
+                if self.commands.full():
+                    result.set_result(False)
+                    return
                 self.commands.put_nowait((action, data))
-        self.loop.call_soon_threadsafe(enqueue)
-        return True
+                result.set_result(True)
+        try:
+            self.loop.call_soon_threadsafe(enqueue)
+        except RuntimeError:
+            return False
+        try:
+            return result.result(timeout=0.2)
+        except concurrent.futures.TimeoutError:
+            return self._post_timeout_result(result, gate, abandoned)
+
+    def emit(self, kind, **data):
+        generation = getattr(self, "event_generation", None)
+        if generation is not None:
+            data.setdefault("event_generation", generation)
+        self.mail.put(kind, **data)
 
     async def _cancel(self, name):
         task = getattr(self, name, None)
@@ -70,11 +131,63 @@ class Controller:
             await asyncio.gather(task, return_exceptions=True)
             setattr(self, name, None)
 
+    async def _cancel_session_except(self, current):
+        # Capture the old session tasks before yielding. Looking up mutable
+        # attributes after each await can cancel a newly opened session.
+        targets = [(name, getattr(self, name, None))
+                   for name in ("history_task", "status_task", "stream_task")]
+        for name, task in targets:
+            if task is not None and task is not current:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if getattr(self, name, None) is task:
+                    setattr(self, name, None)
+
+    def _schedule_auth_cleanup(self):
+        loop = getattr(self, "loop", None)
+        if loop is None or loop.is_closed():
+            return
+        cleanup = getattr(self, "auth_cleanup_task", None)
+        if cleanup is not None and not cleanup.done():
+            return
+        try:
+            current = asyncio.current_task(loop=loop)
+        except RuntimeError:
+            current = None
+        self.auth_cleanup_task = loop.create_task(self._cancel_session_except(current))
+
     async def cancel_session(self):
         for name in ("history_task", "status_task", "stream_task"):
             await self._cancel(name)
 
-    def error(self, action, error):
+    def error(self, action, error, **context):
+        if isinstance(error, APIError) and error.auth_invalid:
+            error_epoch = context.pop("auth_epoch", getattr(self, "auth_epoch", 0))
+            if error_epoch != getattr(self, "auth_epoch", error_epoch):
+                # A cancelled session task from before a new login must not
+                # invalidate the new token or repaint the new UI epoch.
+                return
+            self.auth_invalidated = True
+            if hasattr(self, "event_generation"):
+                self.event_generation += 1
+            client = getattr(self, "client", None)
+            if client is not None:
+                client.token = None
+                try:
+                    client.store.clear()
+                except OSError:
+                    pass
+                http = getattr(client, "http", None)
+                if http is not None:
+                    http.cookie_jar.clear()
+            self._schedule_auth_cleanup()
+            pending = getattr(self, "pending_write_context", None)
+            if pending and not context.get("unconfirmed_write"):
+                context.update(pending)
+            context.setdefault("failed_action", action)
+            context.setdefault("unconfirmed_write", action in self.WRITE_ACTIONS)
+            self.emit("signed_out", auth_invalid=True, reason="auth_invalid", **context)
+            return
         if isinstance(error, (APIError, ProtocolError)):
             message = str(error)
         elif isinstance(error, (aiohttp.ClientError, OSError, asyncio.TimeoutError)):
@@ -83,65 +196,105 @@ class Controller:
             message = t("响应或本地资料格式不兼容，请更新客户端或重新登录")
         if action in ("send", "create", "delete", "configure", "respond", "abort"):
             message += t("；结果未确认，请先刷新，勿重复提交")
-        self.mail.put("error", action=action, message=message)
+        self.emit("error", action=action, message=message)
 
     async def _serve(self):
-        self.client = None if self.demo else self.client_factory()
+        self.client = None
         self.model = None
         self.device_id = None
         self.stream_task = self.login_task = None
         self.history_task = self.status_task = None
+        self.auth_cleanup_task = None
         self.timeline = None
         self.last_sessions = []
+        self.last_devices = []
         self.demo_empty = set()
         self.demo_deleted = set()
         self.option_data = None
         self.option_session_id = None
         self.option_device_id = None
         self.demo_configs = {}
+        self.auth_invalidated = False
+        self.event_generation = 0
+        self.auth_epoch = 0
+        self.pending_write_context = None
         try:
+            try:
+                self.client = None if self.demo else self.client_factory()
+            except Exception as error:
+                self.error("start", error)
+                return
             if self.demo:
-                self.mail.put("devices", items=self.demo_devices())
+                self.emit("devices", items=self.demo_devices())
             else:
                 try:
                     if await self.client.start():
-                        self.mail.put("devices", items=await self.client.devices())
+                        self.last_devices = await self.client.devices()
+                        self.emit("devices", items=self.last_devices)
                     else:
-                        self.mail.put("signed_out")
+                        self.emit("signed_out", reason="missing_auth")
+                except (APIError, ValueError) as error:
+                    if isinstance(error, APIError) and error.auth_invalid:
+                        self.auth_invalidated = True
+                        try:
+                            self.client.store.clear()
+                        except OSError:
+                            pass
+                        self.emit("signed_out", auth_invalid=True, reason="auth_invalid")
+                    else:
+                        self.error("start", error)
                 except Exception as error:
-                    self.mail.put("signed_out")
                     self.error("start", error)
             while True:
                 action, data = await self.commands.get()
                 if action == "close":
                     break
+                if action in self.WRITE_ACTIONS:
+                    self.pending_write_context = dict(
+                        failed_action=action,
+                        unconfirmed_write=True,
+                        session_id=data.get("session_id"),
+                        draft_text=data.get("text"))
                 try:
                     await self.execute(action, data)
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:
-                    self.error(action, error)
+                    context = {}
+                    if action == "send":
+                        context.update(session_id=data.get("session_id"), draft_text=data.get("text"))
+                    elif action in self.WRITE_ACTIONS:
+                        context["session_id"] = data.get("session_id")
+                    context["auth_epoch"] = self.auth_epoch
+                    self.error(action, error, **context)
                 finally:
-                    self.mail.put("done", action=action)
+                    if action in self.WRITE_ACTIONS:
+                        self.pending_write_context = None
+                    self.emit("done", action=action)
         finally:
             await self._cancel("login_task")
+            if self.auth_cleanup_task is not None:
+                await asyncio.gather(self.auth_cleanup_task, return_exceptions=True)
             await self.cancel_session()
             if self.client:
                 await self.client.close()
 
     async def login(self):
         try:
+            self.auth_invalidated = False
             flow = await self.client.begin_login()
-            self.mail.put("login", code=flow["user_code"], url=flow["verification_uri_complete"],
+            self.emit("login", code=flow["user_code"], url=flow["verification_uri_complete"],
                           uri=flow.get("verification_uri", ""))
             await self.client.finish_login(flow)
-            self.mail.put("devices", items=await self.client.devices())
+            self.last_devices = await self.client.devices()
+            self.emit("devices", items=self.last_devices)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             self.error("login", error)
 
     async def run_stream(self, model):
+        auth_epoch = getattr(self, "auth_epoch", 0)
         try:
             if self.demo:
                 if model.session_id in self.demo_empty:
@@ -152,13 +305,13 @@ class Controller:
                 self.publish(model)
             else:
                 await self.client.stream(model, lambda data: self.publish(model, data),
-                                         lambda value: self.mail.put("status", text=value))
+                                         lambda value: self.emit("status", text=value))
         except asyncio.CancelledError:
             raise
         except Exception as error:
             model.disconnected()
             self.publish(model)
-            self.error("stream", error)
+            self.error("stream", error, auth_epoch=auth_epoch)
 
     def publish(self, model, snapshot=None):
         if model is not self.model:
@@ -169,9 +322,26 @@ class Controller:
             snapshot = self.timeline.snapshot(snapshot)
         model.removed_turns.clear()
         model.removed_items.clear()
-        self.mail.put("conversation", session_id=model.session_id, **snapshot)
+        self.emit("conversation", session_id=model.session_id, **snapshot)
 
-    async def read_history(self, model):
+    @staticmethod
+    def history_visible_count(entries, display_mode="detailed"):
+        if display_mode == "detailed":
+            return len(entries)
+        count = 0
+        for item in entries:
+            if item.get("action"):
+                count += 1
+                continue
+            role = item.get("role")
+            if role in ("user_message", "assistant_message"):
+                count += 1
+            elif role is None and item.get("title") in (t("你"), "You", "Kimi"):
+                count += 1
+        return count
+
+    async def read_history(self, model, display_mode="detailed"):
+        auth_epoch = getattr(self, "auth_epoch", 0)
         timeline = self.timeline
         timeline.loading, timeline.error = True, False
         self.publish(model)
@@ -187,8 +357,8 @@ class Controller:
                 checkpoint = timeline.checkpoint()
                 if self.demo:
                     number = 3 if timeline.cursor is None else int(timeline.cursor) - 1
-                    entries = [entry(("demo-history-" + str(number), "user"), t("你"), t("第 {number} 轮历史问题", number=number)),
-                               entry(("demo-history-" + str(number), "reply"), "Kimi", (t("这是可滚动的合成历史正文。\n") * 22) + t("第 {v0} 轮结束。", v0=number))]
+                    entries = [entry(("demo-history-" + str(number), "user"), t("你"), t("第 {number} 轮历史问题", number=number), role="user_message"),
+                               entry(("demo-history-" + str(number), "reply"), "Kimi", (t("这是可滚动的合成历史正文。\n") * 22) + t("第 {v0} 轮结束。", v0=number), role="assistant_message")]
                     page = dict(entries=entries, cursor=number, has_more=number > 1)
                     if model.session_id in self.demo_empty:
                         page = dict(entries=[], cursor=None, has_more=False)
@@ -197,11 +367,15 @@ class Controller:
                 if model is not self.model:
                     return
                 timeline.prepend(page, checkpoint)
-                visible += len(page["entries"])
+                visible += self.history_visible_count(page["entries"], display_mode)
                 if visible >= SCREEN_ITEMS or not timeline.has_more:
                     break
         except asyncio.CancelledError:
             raise
+        except APIError as error:
+            if error.auth_invalid:
+                self.error("history", error, auth_epoch=auth_epoch)
+            timeline.error = True
         except Exception:
             timeline.error = True  # Keep messages and a retry row, never an empty replacement page.
         finally:
@@ -210,7 +384,8 @@ class Controller:
                 self.publish(model)
 
     async def watch_status(self, model):
-        while model is self.model:
+        auth_epoch = getattr(self, "auth_epoch", 0)
+        while model is self.model and not self.auth_invalidated:
             try:
                 revision = model.activity_revision
                 data = dict(busy=False) if self.demo else await self.client.runtime_status(model.session_id)
@@ -219,6 +394,10 @@ class Controller:
                     self.publish(model)
             except asyncio.CancelledError:
                 raise
+            except APIError as error:
+                if error.auth_invalid:
+                    self.error("status", error, auth_epoch=auth_epoch)
+                    return
             except Exception:
                 pass  # WS state/connection remains visible; a status read cannot enable writes.
             if self.demo:
@@ -228,12 +407,17 @@ class Controller:
     async def execute(self, action, data):
         if action in ("logout", "devices", "sessions", "open"):
             self.option_data = None
+        if action in ("login", "cancel_login", "logout") and hasattr(self, "event_generation"):
+            self.event_generation += 1
+            self.auth_epoch = getattr(self, "auth_epoch", 0) + 1
         if action == "login":
             await self._cancel("login_task")
+            await self._cancel("auth_cleanup_task")
+            await self.cancel_session()
             self.login_task = asyncio.create_task(self.login())
         elif action == "cancel_login":
             await self._cancel("login_task")
-            self.mail.put("signed_out")
+            self.emit("signed_out", reason="cancel_login")
         elif action == "logout":
             await self._cancel("login_task")
             await self.cancel_session()
@@ -242,11 +426,93 @@ class Controller:
                     await self.client.logout()
             finally:
                 self.model = None
-                self.mail.put("signed_out")
+                self.emit("signed_out", logout=True, reason="logout")
         elif action == "devices":
             await self.cancel_session()
             self.model = None
-            self.mail.put("devices", items=self.demo_devices() if self.demo else await self.client.devices())
+            self.last_devices = self.demo_devices() if self.demo else await self.client.devices()
+            self.emit("devices", items=self.last_devices)
+        elif action == "account":
+            await self.cancel_session()
+            if self.demo:
+                devices = self.demo_devices()
+                info = dict(client_id="demo-client", device_count=len(devices),
+                            online_count=sum(1 for item in devices if item.get("status") == "online"),
+                            user_id="demo-user", nickname=t("Kimi 演示账号"), username="demo")
+                self.emit("account", info=info, devices=devices)
+            else:
+                loop = getattr(self, "loop", asyncio.get_running_loop())
+                deadline = loop.time() + 20
+                try:
+                    devices = await asyncio.wait_for(self.client.devices(), max(0.01, deadline - loop.time()))
+                except APIError as error:
+                    if error.auth_invalid:
+                        raise
+                    self.emit("account_unavailable", devices=list(getattr(self, "last_devices", [])),
+                              hide_account=False, message=t("账号资料暂时不可用，请按 5 重试"))
+                    return
+                except (ProtocolError, aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                    self.emit("account_unavailable", devices=list(getattr(self, "last_devices", [])), hide_account=False,
+                              message=t("账号资料暂时不可用，请按 5 重试"))
+                    return
+                self.last_devices = devices
+                online = [item for item in devices
+                          if item.get("status") == "online" and item.get("device_id")]
+                if not online:
+                    self.emit("account_unavailable", devices=devices,
+                                  hide_account=True,
+                                  message=t("账号资料不可用，请在设置中退出登录"))
+                else:
+                    account_info = None
+                    hide_account = True
+                    for item in online:
+                        remaining = deadline - loop.time()
+                        if remaining <= 0:
+                            hide_account = False
+                            break
+                        try:
+                            info = await asyncio.wait_for(
+                                self.client.account_profile(item["device_id"], devices), remaining)
+                        except APIError as error:
+                            if error.auth_invalid:
+                                # The optional profile route can report an
+                                # account-scoped auth error while the device
+                                # session remains valid. Revalidate the
+                                # required device route before signing out.
+                                try:
+                                    remaining = deadline - loop.time()
+                                    if remaining <= 0:
+                                        hide_account = False
+                                        continue
+                                    await asyncio.wait_for(self.client.devices(), remaining)
+                                except APIError as verify:
+                                    if verify.auth_invalid:
+                                        raise
+                                    hide_account = False
+                                except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                                    hide_account = False
+                                continue
+                            if str(error.code) not in ("404", "405"):
+                                hide_account = False
+                            continue
+                        except ProtocolError:
+                            # A stable but unsupported identity shape is
+                            # different from a transient network failure:
+                            # after all online devices fail this way, hide
+                            # the optional entry and keep the retry path for
+                            # explicit network errors.
+                            continue
+                        except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                            hide_account = False
+                            continue
+                        account_info = info
+                        break
+                    if account_info is not None:
+                        self.emit("account", info=account_info, devices=devices)
+                    else:
+                        self.emit("account_unavailable", devices=devices,
+                                      hide_account=hide_account,
+                                      message=t("账号资料不可用，请在设置中退出登录"))
         elif action == "sessions":
             await self.cancel_session()
             self.model = None
@@ -256,7 +522,7 @@ class Controller:
             else:
                 self.client.device_id = self.device_id
                 result = await self.client.sessions(data.get("before"))
-            self.mail.put("sessions", **result)
+            self.emit("sessions", **result)
             self.last_sessions = result["items"]
         elif action == "options":
             if data["device_id"] != self.device_id:
@@ -276,10 +542,10 @@ class Controller:
             else:
                 result = await self.client.session_options(sid)
             self.option_data, self.option_session_id, self.option_device_id = result, sid, self.device_id
-            self.mail.put("options", session_id=sid, data=result)
+            self.emit("options", session_id=sid, data=result)
         elif action == "directory_home":
             home = dict(home="/demo", recent_roots=["/demo/cardputer", "/demo/keyboard"]) if self.demo else await self.client.directory_home()
-            self.mail.put("directory_home", items=home_choices(home, self.last_sessions))
+            self.emit("directory_home", items=home_choices(home, self.last_sessions))
         elif action == "directory":
             path = absolute_directory(data["path"])
             if self.demo:
@@ -289,14 +555,14 @@ class Controller:
                               truncated=False, show_hidden=bool(data.get("show_hidden")))
             else:
                 result = await self.client.directory(path, data.get("show_hidden", False))
-            self.mail.put("directory", **result)
+            self.emit("directory", **result)
         elif action == "open":
             await self.cancel_session()
-            self.model = Conversation(data["session_id"])
+            self.model = Conversation(data["session_id"], created=data.get("created", False))
             self.timeline = Timeline()
             self.publish(self.model)
             self.stream_task = asyncio.create_task(self.run_stream(self.model))
-            self.history_task = asyncio.create_task(self.read_history(self.model))
+            self.history_task = asyncio.create_task(self.read_history(self.model, data.get("display_mode", "detailed")))
             self.status_task = asyncio.create_task(self.watch_status(self.model))
         elif action == "more":
             if self.model is None or data["session_id"] != self.model.session_id or data["device_id"] != self.device_id:
@@ -305,7 +571,36 @@ class Controller:
                     or (not self.timeline.has_more and not self.timeline.error)):
                 return
             await self._cancel("history_task")
-            self.history_task = asyncio.create_task(self.read_history(self.model))
+            self.history_task = asyncio.create_task(self.read_history(self.model, data.get("display_mode", "detailed")))
+        elif action == "load_entry":
+            if (self.model is None or self.timeline is None
+                    or data.get("session_id") != self.model.session_id
+                    or data.get("device_id") != self.device_id
+                    or not self.model.synced):
+                raise APIError(t("会话尚未同步，请等待连接恢复"))
+            target = data.get("entry_id")
+            if not isinstance(target, tuple) or len(target) != 2:
+                raise ProtocolError(t("会话条目标识格式不兼容"))
+            if self.demo:
+                source = next((item for item in self.model.snapshot()["entries"] if item["id"] == target), None)
+                if source is None:
+                    raise APIError(t("无法加载完整正文，请在电脑端查看"))
+                self.timeline.hydrate(source)
+                self.publish(self.model)
+            else:
+                cursor = None
+                for _ in range(8):
+                    page = await self.client.history(self.model.session_id, self.model.dialect, cursor, page_size=1)
+                    source = next((item for item in page["entries"] if item["id"] == target), None)
+                    if source is not None:
+                        self.timeline.hydrate(source)
+                        self.publish(self.model)
+                        break
+                    if not page["has_more"] or page["cursor"] is None or page["cursor"] == cursor:
+                        raise APIError(t("无法加载完整正文，请在电脑端查看"))
+                    cursor = page["cursor"]
+                else:
+                    raise APIError(t("无法加载完整正文，请在电脑端查看"))
         elif action == "create":
             if (self.option_data is None or self.option_session_id is not None
                     or self.option_device_id != self.device_id or data["device_id"] != self.device_id):
@@ -319,12 +614,23 @@ class Controller:
             else:
                 try:
                     await self.client.configure_session(result["id"], selected)
+                except APIError as error:
+                    if error.auth_invalid:
+                        self.error("create", error, created_session=result, configuration_error=True)
+                        return
+                    # Creation is already confirmed. Keep that identity and do
+                    # not retry create, roll back, or disguise a partial result.
+                    self.emit("created", session=result, display_mode=data.get("display_mode"), created=True,
+                                  agent_config=selected, configuration_error=True)
+                    return
                 except Exception:
                     # Creation is already confirmed. Keep that identity and do
                     # not retry create, roll back, or disguise a partial result.
-                    self.mail.put("created", session=result, configuration_error=True)
+                    self.emit("created", session=result, display_mode=data.get("display_mode"), created=True,
+                                  agent_config=selected, configuration_error=True)
                     return
-            self.mail.put("created", session=result)
+            self.emit("created", session=result, display_mode=data.get("display_mode"), created=True,
+                      agent_config=selected)
         elif action == "configure":
             sid = data["session_id"]
             if (data["device_id"] != self.device_id or self.model is None or not self.model.synced
@@ -340,7 +646,7 @@ class Controller:
             else:
                 actual = await self.client.configure_session(sid, patch)
             self.option_data = None
-            self.mail.put("configured", session_id=sid, values=actual)
+            self.emit("configured", session_id=sid, values=actual, display_mode=data.get("display_mode"))
         elif action == "delete":
             if data["device_id"] != self.device_id or not any(s["id"] == data["session_id"] for s in self.last_sessions):
                 raise APIError(t("会话列表已变化，请刷新后重新选择"))
@@ -350,7 +656,7 @@ class Controller:
             else:
                 await self.client.delete_session(data["session_id"])
             self.last_sessions = [s for s in self.last_sessions if s["id"] != data["session_id"]]
-            self.mail.put("deleted", session_id=data["session_id"], device_id=data["device_id"])
+            self.emit("deleted", session_id=data["session_id"], device_id=data["device_id"])
         elif action in ("send", "abort", "respond"):
             if self.model is None or not self.model.synced or self.model.session_id != data["session_id"]:
                 raise APIError(t("会话尚未同步，请等待连接恢复"))
@@ -361,11 +667,11 @@ class Controller:
                     self.publish(self.model)
                 else:
                     await self.client.prompt(self.model.session_id, data["text"])
-                self.mail.put("sent", session_id=self.model.session_id)
+                self.emit("sent", session_id=self.model.session_id)
             elif action == "abort":
                 if not self.demo:
                     await self.client.abort(self.model.session_id)
-                self.mail.put("notice", text=t("已请求中断，等待服务端更新"))
+                self.emit("notice", text=t("已请求中断，等待服务端更新"))
             else:
                 interaction = self.model.interactions.get(data["interaction_id"])
                 if interaction is None or interaction.get("kind") != "approval":
@@ -379,7 +685,7 @@ class Controller:
                                               {"kind": "approval", "decision": data["decision"]})
                 self.model.interactions.pop(data["interaction_id"], None)
                 self.publish(self.model)
-                self.mail.put("responded")
+                self.emit("responded")
 
     def close(self):
         if self.stopped:

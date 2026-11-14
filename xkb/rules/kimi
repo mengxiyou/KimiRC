@@ -1,0 +1,25 @@
+// App-private XKB rules for the CardputerZero internal keyboard.
+// The standard evdev rules are intentionally reduced to the components
+// needed by the per-app compositor.  The custom keycodes component adds the
+// raw matrix position 85 (XKB code 93), which has no stock evdev alias; the
+// symbols component also repairs the raw position 89 (XKB code 97).
+
+! model = keycodes
+  cardputer = +kimi(basic)
+  * = evdev
+
+! layout = keycodes
+  * = +aliases(qwerty)
+
+! model = types
+  * = complete
+
+! model = compat
+  * = complete
+
+! model layout = symbols
+  cardputer us = +kimi(basic)
+  * * = +pc+%l%(v)
+
+! model = symbols
+  * = +inet(evdev)

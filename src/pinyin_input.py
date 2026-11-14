@@ -1,22 +1,65 @@
 """Local libpinyin ABI 15; no daemon, cloud input, learning or text persistence."""
 import ctypes as C
+from collections.abc import Sequence
 from pathlib import Path
 
 MAX_PINYIN = 48
-MAX_CANDIDATES = 60
+PRELOAD_CANDIDATES = 30
+
+
+class LazyCandidates(Sequence):
+    """Candidate strings backed by libpinyin and decoded on first access.
+
+    libpinyin builds the complete candidate vector in its instance.  The
+    expensive part for this Python wrapper is copying every UTF-8 string out
+    of that vector on each keystroke, so keep the count and fetch strings by
+    index as the UI reaches later pages.
+    """
+
+    def __init__(self, engine, count, preload=PRELOAD_CANDIDATES):
+        self.engine = engine
+        self.count = int(count)
+        self.values = {}
+        for index in range(min(self.count, preload)):
+            self._load(index)
+
+    def _load(self, index):
+        if index not in self.values:
+            self.values[index] = self.engine._candidate_string(index)
+        return self.values[index]
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            start, stop, step = index.indices(self.count)
+            return [self[i] for i in range(start, stop, step)]
+        if index < 0:
+            index += self.count
+        if not 0 <= index < self.count:
+            raise IndexError(index)
+        return self._load(index)
+
+    def __iter__(self):
+        for index in range(self.count):
+            yield self._load(index)
 
 
 class PinyinEngine:
     def __init__(self):
         self.context = self.instance = None
         self.raw = ""
-        self.candidates = []
-        self.pointers = []
+        self.candidates = LazyCandidates(self, 0)
+        self.pointers = {}
         self.lib = C.CDLL("libpinyin.so.15")
         ptr, uint = C.c_void_p, C.c_uint
 
         def bind(name, result, *args):
-            func = getattr(self.lib, "pinyin_" + name)
+            try:
+                func = getattr(self.lib, "pinyin_" + name)
+            except AttributeError as error:
+                raise RuntimeError("libpinyin ABI 缺少符号: pinyin_" + name) from error
             func.restype, func.argtypes = result, args
             setattr(self, name, func)
 
@@ -55,7 +98,8 @@ class PinyinEngine:
         if len(raw) > MAX_PINYIN or any(c not in "abcdefghijklmnopqrstuvwxyz'" for c in raw):
             raise ValueError("Invalid pinyin composition")
         self.raw = raw
-        self.candidates, self.pointers = [], []
+        self.pointers = {}
+        self.candidates = LazyCandidates(self, 0)
         self.reset(self.instance)
         if not raw:
             return
@@ -67,17 +111,29 @@ class PinyinEngine:
         self.guess_candidates(self.instance, 0, 2 | 4 | 8 | 16)
         count = C.c_uint()
         self.get_n_candidate(self.instance, C.byref(count))
-        for index in range(min(count.value, MAX_CANDIDATES)):
-            pointer, value = C.c_void_p(), C.c_char_p()
-            if self.get_candidate(self.instance, index, C.byref(pointer)) and self.get_candidate_string(self.instance, pointer, C.byref(value)) and value.value:
-                self.pointers.append(pointer)
-                self.candidates.append(value.value.decode("utf-8"))
+        self.candidates = LazyCandidates(self, count.value)
+
+    def _candidate_pointer(self, index):
+        pointer = self.pointers.get(index)
+        if pointer is None:
+            pointer = C.c_void_p()
+            if not self.get_candidate(self.instance, index, C.byref(pointer)):
+                raise IndexError(index)
+            self.pointers[index] = pointer
+        return pointer
+
+    def _candidate_string(self, index):
+        pointer = self._candidate_pointer(index)
+        value = C.c_char_p()
+        if not self.get_candidate_string(self.instance, pointer, C.byref(value)) or not value.value:
+            return ""
+        return value.value.decode("utf-8")
 
     def choose(self, index):
         if not 0 <= index < len(self.candidates):
             return ""
         chosen = self.candidates[index]
-        offset = self.choose_candidate(self.instance, 0, self.pointers[index])
+        offset = self.choose_candidate(self.instance, 0, self._candidate_pointer(index))
         # ABI 15 uses the phonetic matrix's raw-input column (verified against
         # 2.8.1 and its choose_candidate implementation), including apostrophes.
         if not 0 < offset <= self.parsed <= len(self.raw):

@@ -1,0 +1,6 @@
+default xkb_keycodes "basic" {
+    // Keep the distribution's evdev key names and add the Cardputer-only
+    // raw position used by the greater symbol.
+    include "evdev"
+    <I093> = 93;
+};

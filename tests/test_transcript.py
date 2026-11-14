@@ -40,8 +40,10 @@ class TranscriptTest(unittest.TestCase):
 
     def test_reset_removal_interactions_and_unknown_ops(self):
         self.adapter.apply(append(4, "live", 11))
+        self.model.interactions["stale"] = dict(kind="approval")
         self.adapter.apply(reset())
         self.assertNotIn("live", self.model.snapshot()["text"])
+        self.assertNotIn("stale", self.model.interactions)
         f = append(4, "", 11)
         f["payload"]["ops"] = [dict(op="interaction.upsert", interaction=dict(interactionId="a", interactionKind="approval", state="pending", request={}))]
         self.adapter.apply(f)

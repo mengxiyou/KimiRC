@@ -5,9 +5,11 @@ from i18n import t
 
 PALETTES = {
     "dark": dict(bg="#25282c", fg="#e8eaed", panel="#30343a", line="#646b75", selected="#414a56",
-                 accent="#8ab4f8", online="#81c995", warning="#fdd663", offline="#aab2bd", error="#f28b82"),
+                 accent="#8ab4f8", online="#81c995", warning="#fdd663", offline="#aab2bd", error="#f28b82",
+                 user="#81c995", assistant="#fdd663"),
     "light": dict(bg="#ffffff", fg="#202124", panel="#f0f2f5", line="#a9afb8", selected="#dce7f5",
-                  accent="#1557a0", online="#176b3a", warning="#875600", offline="#59636e", error="#b3261e"),
+                  accent="#1557a0", online="#176b3a", warning="#875600", offline="#59636e", error="#b3261e",
+                  user="#176b3a", assistant="#875600"),
 }
 
 
@@ -35,6 +37,8 @@ scrollbar slider { min-width: 3px; min-height: 12px; background: %(line)s; }
 .offline, row:selected label.offline, #status.offline { color: %(offline)s; }
 .error, row:selected label.error, #status.error { color: %(error)s; }
 .accent, row:selected label.accent, #status.accent { color: %(accent)s; }
+.user, row:selected label.user { color: %(user)s; }
+.assistant, row:selected label.assistant { color: %(assistant)s; }
 """ % p).encode("utf-8")
 
 
@@ -44,24 +48,28 @@ MENUS = {
     "login": [("6", "登录"), ("7", "设置"), ("ESC", "长按退出")],
     "auth": [("", "手机扫码授权")],
     "devices": [("4", "账号"), ("5", "刷新"), ("7", "设置")],
+    "devices_no_account": [("5", "刷新"), ("7", "设置")],
+    "account": [("6", "退出登录")],
     "sessions": [("5", "刷新"), ("6", "新建"), ("8", "删除")],
     "delete": [("ESC", "取消"), ("Enter", "删除")],
     "thread": [("5", "最新"), ("6", "输入"), ("7", "审批"), ("8", "停止"), ("9", "配置")],
     "directory_home": [("7", "手输路径")],
     "directories": [("5", "隐藏项"), ("6", "选定"), ("7", "手输路径")],
-    "options": [("6", "确认配置")],
-    "option_choice": [("ESC", "返回"), ("Enter", "选择")],
+    "options_create": [("←→/ZC", "修改"), ("Enter", "创建")],
+    "options_edit": [("←→/ZC", "修改"), ("Enter", "保存")],
+    "option_choice": [("ESC", "返回"), ("←→/ZC", "选择"), ("Enter", "选择")],
     "create_confirm": [("ESC", "返回配置"), ("Enter", "创建")],
     "config_confirm": [("ESC", "返回配置"), ("Enter", "保存")],
     "compose": [("Enter", "发送"), ("Ctrl+Enter", "换行"), ("Ctrl+Space", "中/英")],
     "compose_ctrl": [("Ctrl+Enter", "发送"), ("Enter", "换行"), ("Ctrl+Space", "中/英")],
     "new": [("Ctrl+Space", "中/英")],
-    "pinyin": [("1–3", "选词"), ("Space", "首选"), ("ESC", "清除")],
+    "pinyin": [("1–9/0", "选词"), ("←→/ZC", "翻页"), ("Space", "首选"), ("ESC", "清除")],
     "reject": [("5", "拒绝✓"), ("6", "允许"), ("ESC", "取消"), ("Enter", "确认")],
     "approve": [("5", "拒绝"), ("6", "允许✓"), ("ESC", "取消"), ("Enter", "确认")],
     "logout": [("ESC", "取消"), ("Enter", "退出登录")],
     "stop": [("ESC", "取消"), ("Enter", "中断")],
-    "settings": [("↑↓", "选择")],
+    "settings": [("↑↓", "选择"), ("←→/ZC", "修改"), ("Enter", "进入")],
+    "setting_choice": [("ESC", "返回"), ("←→/ZC", "选择"), ("Enter", "选择")],
     "about": [],
 }
 
@@ -109,7 +117,7 @@ class MenuBar(Gtk.Label):
 
 def tone(label, name):
     context = label.get_style_context()
-    for value in ("online", "offline", "warning", "error", "accent"):
+    for value in ("online", "offline", "warning", "error", "accent", "user", "assistant"):
         context.remove_class(value)
     if name:
         context.add_class(name)

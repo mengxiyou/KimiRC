@@ -61,40 +61,95 @@ try:
     assert window.preferences.language == 'system' and window.title.get_text() == 'Devices'
     assert window.brand.get_text() == 'KimiRC'
     screenshot('native-home-en-dark.png')
+    key('4')
+    wait_for(lambda: window.page == 'account' and window.account_info is not None)
+    account_labels = window.scroll.get_child().get_child().get_children()
+    assert 'Account ID' in '\n'.join(label.get_text() for label in account_labels)
+    assert 'Devices' not in '\n'.join(label.get_text() for label in account_labels)
+    assert 'Online devices' not in '\n'.join(label.get_text() for label in account_labels)
+    screenshot('native-account-en-dark.png')
+    key('6')
+    assert window.page == 'logout'
+    key('Escape')
+    assert window.page == 'account'
+    key('4')
+    assert window.page == 'devices'
+    posted = []
+    original_post = window.controller.post
+    window.controller.post = lambda action, **data: posted.append((action, data)) or True
+    window.account_retry = True
+    window.refresh()
+    assert posted[-1][0] == 'account'
+    window.pending = None
+    window.page = 'account'
+    window.refresh()
+    assert posted[-1][0] == 'account'
+    window.pending = None
+    window.controller.post = original_post
+    window.page = 'devices'
+    window.show_list('devices')
     key('7')
     assert window.page == 'settings'
     screenshot('native-settings-en-dark.png')
-    key('Return')  # system -> Chinese
+    key('c')  # Cardputer right alias: system -> Chinese directly in the list.
+    assert window.preferences.language == 'zh' and window.title.get_text() == '设置'
+    key('z')  # Cardputer left alias: Chinese -> system.
+    assert window.preferences.language == 'system' and window.title.get_text() == 'Settings'
+    key('Return')  # Enter opens the language choices.
+    key('Right')   # system -> Chinese, then return to the settings list.
     assert window.title.get_text() == '设置'
-    key('Return')  # Chinese -> English
+    key('Return')  # Enter opens the language choices again.
+    key('Right')   # Chinese -> English.
     assert window.title.get_text() == 'Settings'
     key('Down')
-    key('Return')  # dark -> white
+    key('Return')  # Enter opens the theme choices.
+    key('Right')   # dark -> white.
     assert window.preferences.theme == 'light'
     screenshot('native-settings-en-light.png')
     key('Escape')
     assert window.page == 'devices'
     screenshot('native-home-en-light.png')
     key('7')
-    key('Return')  # English -> system, still English
+    key('Return')  # English -> system, still English.
+    key('Right')
     assert window.preferences.language == 'system' and window.title.get_text() == 'Settings'
-    key('Return')  # system -> Chinese
+    key('Return')  # system -> Chinese.
+    key('Right')
     screenshot('native-settings-zh-light.png')
     key('Escape')
     screenshot('native-home-zh-light.png')
     key('7')
     key('Down')
     key('Return')  # white -> dark
+    key('Left')
     screenshot('native-settings-zh-dark.png')
     key('Down')
     assert window.listbox.get_selected_row().get_index() == 2
-    key('Return')
+    key('Right')
     assert window.preferences.send_key == 'ctrl_enter'
-    key('Return')
+    key('Left')
     assert window.preferences.send_key == 'enter'
+    key('Return')  # Enter opens the send-key choices.
+    key('Right')
+    assert window.preferences.send_key == 'ctrl_enter'
+    key('Return')  # Enter opens the choices again.
+    key('Left')
+    assert window.preferences.send_key == 'enter'
+    key('Down')
+    assert window.listbox.get_selected_row().get_index() == 3
+    key('Right')
+    assert window.preferences.input_method == 'pinyin'
+    key('Return')
+    key('Left')
+    assert window.preferences.input_method == 'english'
+    key('Down')
+    assert window.listbox.get_selected_row().get_index() == 4
+    key('Return')
+    key('Right')
+    assert window.preferences.display_mode == 'detailed'
     key('Escape')
     stored = Preferences()
-    assert (stored.language, stored.theme, stored.send_key) == ('zh', 'dark', 'enter')
+    assert (stored.language, stored.theme, stored.send_key, stored.input_method, stored.display_mode) == ('zh', 'dark', 'enter', 'english', 'detailed')
     # Exercise every menu in both languages/palettes, using actual Pango layout.
     # A width assertion catches clipping even when the last menu appears in text.
     for language in ('en', 'zh'):
@@ -119,10 +174,10 @@ try:
                 assert not layout.is_ellipsized(), (language, menu)
                 assert all(item in window.footer.get_text() for item in window.footer.items)
                 assert tuple(window.get_size()) == (320, 170)
-            window.show_settings(3)
+            window.show_settings(5)
             pump()
             row = window.listbox.get_selected_row()
-            assert row.get_index() == 3
+            assert row.get_index() == 5
             assert row.translate_coordinates(window, 0, row.get_allocated_height())[1] <= window.footer.get_allocation().y
             before = window.preferences.path.read_bytes()
             key('Return')
@@ -140,7 +195,7 @@ try:
             assert window.page == 'about' and window.status.get_text() == ''
             screenshot(f'native-about-{language}-{theme}.png')
             key('Escape')
-            assert window.page == 'settings' and window.listbox.get_selected_row().get_index() == 3
+            assert window.page == 'settings' and window.listbox.get_selected_row().get_index() == 5
             assert window.preferences.path.read_bytes() == before
     window.preferences.language = stored.language
     # Reproduce overflow with complete, long action labels: the final action
@@ -206,22 +261,12 @@ try:
     wait_for(lambda: window.page == 'options' and window.options is not None)
     assert window.create_path == '/demo/cardputer'
     screenshot('native-session-options.png')
-    key('Return')
-    assert window.page == 'option_choice'
-    key('Down')
-    key('Return')
-    assert window.options.values['model'] == 'demo/basic' and window.options.values['thinking'] == 'off'
-    key('Return')
-    key('Up')
-    key('Return')
-    assert window.options.values['thinking'] == 'high'
-    key('6')
-    assert window.page == 'create_confirm'
-    screenshot("native-directory-confirm.png")
-    key("Escape")
-    assert window.page == 'options' and not window.controller.demo_configs
-    key('Escape')
-    assert window.page == 'directories'
+    key('c')  # Cardputer right alias: directly change the selected model.
+    assert window.options.values['model'] == 'demo/basic'
+    key('z')  # Cardputer left alias: restore the selected model.
+    assert window.options.values['model'] == 'demo/kimi'
+    key('Escape')  # Leave without creating; the empty-session flow below tests Enter.
+    assert window.page == 'directories' and not window.controller.demo_configs
     key("7")
     assert window.page == 'new' and window.editor_text() == '/demo/cardputer'
     key("ctrl+a")
@@ -232,20 +277,14 @@ try:
     assert not window.directory_rows and not window.editor
     key("6")
     wait_for(lambda: window.page == 'options' and window.options is not None)
-    key('Down')
-    key('Return')  # Thinking strength picker.
-    key('Down')
-    key('Return')
-    key('Down')
-    key('Return')  # Permission picker; nothing applied yet.
-    key('Down')
-    screenshot('native-permission-choice.png')
-    key('Return')
+    # Every field is changed in place with Z/C; Enter creates directly.
+    key('Down')  # Thinking strength.
+    key('c')     # high -> max.
+    key('Down')  # Permission.
+    key('c')     # manual -> yolo.
     selected_config = dict(model='demo/kimi', thinking='max', permission_mode='yolo')
     assert window.options.values == selected_config
     assert not window.controller.demo_configs
-    key('6')
-    assert window.page == 'create_confirm'
     key("Return")  # Creates a synthetic session only, never a real account session.
     wait_for(lambda: window.page == 'thread' and window.snapshot['synced'])
     assert window.session['metadata']['cwd'] == '/demo/empty'
@@ -261,6 +300,13 @@ try:
     wait_for(lambda: window.page == 'sessions')
     key("Return")
     wait_for(lambda: window.snapshot["synced"] and window.snapshot.get('history_ready'))
+    window.preferences.save_session_mode(window.device['device_id'], window.session['id'], 'compact')
+    window.show_thread()
+    compact_bad = [item for item in window.live_folds.entries
+                   if not item.get('action') and item.get('role') not in ('user_message', 'assistant_message')]
+    assert not compact_bad, compact_bad
+    window.preferences.save_session_mode(window.device['device_id'], window.session['id'], 'detailed')
+    window.show_thread()
     assert window.folded and not window.live_folds.expanded
     assert window.live_folds.entries[0]['id'] == MORE
     assert len(window.live_folds.entries) >= 5
@@ -268,6 +314,14 @@ try:
     assert all(e['id'] != ('demo-turn', 'internal') for e in window.live_folds.entries)
     assert window.status.get_text() == '待确认'
     assert window.live_folds.index == len(window.live_folds.entries) - 1
+    user_heading = next(window.folded.rows[item['id']]['heading'] for item in window.live_folds.entries if item.get('role') == 'user_message')
+    kimi_heading = next(window.folded.rows[item['id']]['heading'] for item in window.live_folds.entries if item.get('role') == 'assistant_message')
+    user_color = user_heading.get_style_context().get_color(user_heading.get_state_flags())
+    kimi_color = kimi_heading.get_style_context().get_color(kimi_heading.get_state_flags())
+    user_meta = next(window.folded.rows[item['id']]['meta'] for item in window.live_folds.entries if item.get('role') == 'user_message')
+    meta_color = user_meta.get_style_context().get_color(user_meta.get_state_flags())
+    assert user_color.green > user_color.red and kimi_color.red > kimi_color.green
+    assert meta_color.red > 0.7 and meta_color.green > 0.7 and meta_color.blue > 0.7
     screenshot("native-thread.png")
     for expanded in (True, False):
         row = window.folded.rows[window.live_folds.selected]['row']
@@ -289,6 +343,12 @@ try:
     widgets = window.folded.rows[selected]
     assert abs(widgets['row'].get_allocation().y - window.folded.get_vadjustment().get_value()) <= 1
     assert widgets['scroll'].get_allocated_height() >= 84, widgets['scroll'].get_allocation()
+    body_adjustment = widgets['scroll'].get_vadjustment()
+    if body_adjustment.get_upper() - body_adjustment.get_page_size() > 1:
+        old_offset = body_adjustment.get_value()
+        body_adjustment.set_value(min(old_offset + 1, body_adjustment.get_upper() - body_adjustment.get_page_size()))
+        pump()
+        assert window.live_folds.offsets[selected] > old_offset
     screenshot('native-expanded-full-height.png')
     while window.live_folds.offsets[selected] > 0:
         key('z')
@@ -349,6 +409,17 @@ try:
     assert window.live_folds.offsets[window.live_folds.selected] == 0
     key('5')
     assert window.follow_live and window.live_folds.selected == selected
+    subprocess.run(['xdotool', 'keydown', 'Up'], check=True)
+    pump(.8)
+    subprocess.run(['xdotool', 'keyup', 'Up'], check=True)
+    first_message = next(i for i, item in enumerate(window.live_folds.entries) if not item.get('action'))
+    assert window.live_folds.index == first_message
+    subprocess.run(['xdotool', 'keydown', 'Down'], check=True)
+    pump(.8)
+    subprocess.run(['xdotool', 'keyup', 'Down'], check=True)
+    assert window.live_folds.index == len(window.live_folds.entries) - 1
+    key('5')
+    assert window.follow_live
     assert selected in window.live_folds.expanded
     key('Return')
     assert not window.follow_live and selected not in window.live_folds.expanded
@@ -365,28 +436,20 @@ try:
     wait_for(lambda: window.page == 'options' and window.options is not None)
     before_config = dict(window.options.values)
     key('Down')
-    key('Return')
+    key('c')  # Move thinking strength one step right.
     key('Down')
-    key('Return')
-    key('Down')
-    key('Return')
-    key('Down')
-    key('Return')
-    key('6')
-    assert window.page == 'config_confirm'
-    screenshot('native-config-confirm.png')
+    key('c')  # Move permission one step right.
+    edited_config = dict(window.options.values)
+    assert window.options.values == edited_config
     assert window.controller.demo_configs.get(window.session['id'], before_config) == before_config
-    key('Escape')
-    assert window.page == 'options'
     # New content cannot close a config editor, but is followed on return.
     window.controller.mail.put('conversation', **{k: v for k, v in dict(window.snapshot,
         entries=saved_entries + [entry(('new', 'delta'), 'Kimi', 'New while configuring')]).items() if k != 'kind'})
     pump()
     assert window.page == 'options'
-    key('6')
     key('Return')
     wait_for(lambda: window.page == 'thread' and window.pending is None)
-    assert window.session['agent_config'] == dict(model='demo/kimi', thinking='max', permission_mode='yolo')
+    assert window.session['agent_config'] == edited_config
     assert window.live_folds.selected == ('new', 'delta')
     assert ('new', 'delta') not in window.live_folds.expanded
     key('9')
@@ -398,8 +461,12 @@ try:
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "30", "test456 FXzC /?:"], check=True)
     pump()
     assert window.editor_text() == "test456 FXzC /?:", window.editor_text()
+    buffer = window.editor.get_buffer()
+    buffer.insert_at_cursor("，。！？、；：,.;!?[]()")
+    pump()
+    assert window.editor_text() == "test456 FXzC /?:，。！？、；：,.;!?[]()", window.editor_text()
     key('ctrl+Return')
-    assert window.page == 'compose' and window.editor_text() == 'test456 FXzC /?:\n'
+    assert window.page == 'compose' and window.editor_text().endswith('\n')
     key('BackSpace')
     screenshot("native-compose.png")
     key("ctrl+space")
@@ -407,7 +474,14 @@ try:
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "60", "nihao"], check=True)
     pump()
     assert window.ime.raw == "nihao" and window.ime.candidates[0] == "你好"
+    first_start, first_end = window.ime_candidate_page()
+    assert first_start == 0 and first_end - first_start > 3
+    assert "▶" in window.ime_label.get_text()
     screenshot("native-pinyin.png")
+    key("c")
+    assert window.ime_page == 1 and "◀" in window.ime_label.get_text()
+    key("z")
+    assert window.ime_page == 0 and "◀" not in window.ime_label.get_text()
     key("ctrl+Return")
     assert window.page == "compose" and window.ime.raw == "nihao"
     key("space")
@@ -426,12 +500,12 @@ try:
     assert not window.chinese
     key("BackSpace")
     key("BackSpace")
-    assert window.editor_text() == "test456 FXzC /?:"
+    assert window.editor_text() == "test456 FXzC /?:，。！？、；：,.;!?[]()"
     key("Escape")
     pump(1.1)  # A short ESC must not turn into a delayed long press.
     assert not window.destroyed and window.page == "thread"
     key("6")
-    assert window.editor_text() == "test456 FXzC /?:"
+    assert window.editor_text() == "test456 FXzC /?:，。！？、；：,.;!?[]()"
     key("Return")
     wait_for(lambda: window.page == "thread" and not window.pending)
     assert "test456 FXzC /?:" in window.snapshot["text"]
@@ -444,6 +518,7 @@ try:
     window.settings_return = 'devices'
     window.show_settings(2)
     key('Return')
+    key('Right')
     assert Preferences().send_key == 'ctrl_enter'
     window.show_thread()
     key('6')

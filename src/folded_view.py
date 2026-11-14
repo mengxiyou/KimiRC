@@ -3,18 +3,21 @@ from gi.repository import Gtk, GLib, Pango
 
 from folding import CHUNK
 from i18n import t
+from appearance import tone
 
 
 class FoldedView(Gtk.ScrolledWindow):
-    def __init__(self, state, on_action=None, on_interaction=None):
+    def __init__(self, state, on_action=None, on_interaction=None, on_lazy_load=None):
         super().__init__()
         self.state = state
         self.on_action = on_action
         self.on_interaction = on_interaction
+        self.on_lazy_load = on_lazy_load
         self.rows = {}
         self.order = []
         self.alive = True
         self.rebuilding = False
+        self.restoring = False
         self.restore_timer = None
         self.restore_reveal = False
         self.viewport_height = 0
@@ -28,6 +31,7 @@ class FoldedView(Gtk.ScrolledWindow):
         self.add(self.listbox)
         self.connect("destroy", self.on_destroy)
         self.connect("size-allocate", self.on_allocate)
+        self.connect("scroll-event", self.on_scroll)
         self.render(focus=True)
 
     def on_destroy(self, *_):
@@ -45,6 +49,24 @@ class FoldedView(Gtk.ScrolledWindow):
         if self.on_interaction:
             self.on_interaction()
 
+    def on_scroll(self, *_):
+        # Mouse-wheel reading is manual reading too; freeze live following
+        # before the next conversation snapshot can rebuild the list.
+        self.interacted()
+        return False
+
+    def on_body_scroll(self, _, event, key):
+        self.interacted()
+        return False
+
+    def on_body_adjustment(self, adjustment, key):
+        # The scroll-event fires before GTK applies the wheel delta. Persist
+        # the adjustment's value-changed signal instead of the stale value
+        # observed in the event callback.
+        if not self.rebuilding and not self.restoring:
+            self.state.offsets[key] = adjustment.get_value()
+            self.interacted()
+
     def render(self, focus=False):
         visible = self.state.visible()
         order = [item["id"] for item in visible]
@@ -61,21 +83,41 @@ class FoldedView(Gtk.ScrolledWindow):
                 row = Gtk.ListBoxRow()
                 row.entry_key = key
                 column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                heading_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                prefix = Gtk.Label()
+                prefix.set_xalign(0)
                 heading = Gtk.Label()
                 heading.set_xalign(0)
                 heading.set_ellipsize(Pango.EllipsizeMode.END)
-                column.pack_start(heading, False, False, 0)
+                meta = Gtk.Label()
+                meta.set_xalign(0)
+                meta.set_ellipsize(Pango.EllipsizeMode.END)
+                meta.set_hexpand(True)
+                heading_line.pack_start(prefix, False, False, 0)
+                heading_line.pack_start(heading, False, False, 0)
+                heading_line.pack_start(meta, True, True, 0)
+                column.pack_start(heading_line, False, False, 0)
                 row.add(column)
                 self.listbox.add(row)
-                self.rows[key] = dict(row=row, column=column, heading=heading, body=None, scroll=None, displayed=None)
+                self.rows[key] = dict(row=row, column=column, heading=heading, prefix=prefix, meta=meta,
+                                      body=None, scroll=None, displayed=None)
             widgets = self.rows[key]
             expanded = key in self.state.expanded
             part = self.state.parts.get(key, 0)
             count = self.state.part_count(item)
-            heading = item["title"] if item.get("action") else ("▾ " if expanded else "▸ ") + item["title"]
-            if not item.get("action"):
-                heading += f" [{part + 1}/{count}]" if expanded and count > 1 else " · " + item["preview"]
-            widgets["heading"].set_text(heading)
+            role = item.get("role")
+            if role is None:
+                role = "user_message" if item.get("title") in (t("你"), "You") else "assistant_message" if item.get("title") == "Kimi" else None
+            action = bool(item.get("action"))
+            widgets["prefix"].set_text("" if action else ("▾ " if expanded else "▸ "))
+            widgets["heading"].set_text(item["title"])
+            if action:
+                widgets["meta"].set_text("")
+            elif expanded and count > 1:
+                widgets["meta"].set_text(f" [{part + 1}/{count}]")
+            else:
+                widgets["meta"].set_text(" · " + item["preview"])
+            tone(widgets["heading"], "user" if role == "user_message" else "assistant" if role == "assistant_message" else None)
             if expanded and widgets["body"] is None:
                 body = Gtk.TextView()
                 body.set_editable(False)
@@ -88,6 +130,8 @@ class FoldedView(Gtk.ScrolledWindow):
                 scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
                 scroll.set_size_request(-1, 62)
                 scroll.set_min_content_width(1)
+                scroll.connect("scroll-event", self.on_body_scroll, key)
+                scroll.get_vadjustment().connect("value-changed", self.on_body_adjustment, key)
                 scroll.add(body)
                 widgets["column"].pack_start(scroll, False, False, 0)
                 widgets.update(body=body, scroll=scroll)
@@ -151,11 +195,15 @@ class FoldedView(Gtk.ScrolledWindow):
             self.schedule_restore(self.restore_reveal)
             return False
         reveal, self.restore_reveal = self.restore_reveal, False
-        for key, widgets in self.rows.items():
-            if widgets["scroll"]:
-                adjustment = widgets["scroll"].get_vadjustment()
-                adjustment.set_value(self.state.offsets.get(key, 0))
-                self.state.offsets[key] = adjustment.get_value()
+        self.restoring = True
+        try:
+            for key, widgets in self.rows.items():
+                if widgets["scroll"]:
+                    adjustment = widgets["scroll"].get_vadjustment()
+                    adjustment.set_value(self.state.offsets.get(key, 0))
+                    self.state.offsets[key] = adjustment.get_value()
+        finally:
+            self.restoring = False
         if reveal and self.state.selected in self.rows:
             row = self.rows[self.state.selected]["row"]
             allocation = row.get_allocation()
@@ -176,8 +224,12 @@ class FoldedView(Gtk.ScrolledWindow):
             if item.get("enabled") and self.on_action:
                 self.on_action()
             return
+        was_expanded = self.state.selected in self.state.expanded
         self.state.toggle()
         self.render(focus=True)
+        if (not was_expanded and self.state.entries
+                and self.state.entries[self.state.index].get("clipped") and self.on_lazy_load):
+            self.on_lazy_load(self.state.selected)
 
     def read(self, direction):
         self.interacted()

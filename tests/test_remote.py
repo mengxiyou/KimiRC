@@ -28,7 +28,12 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.prompt_status = 200
         self.protocol = 2
         self.transcript = False
+        self.reject_legacy_subscription = False
+        self.legacy_protocol = False
+        self.retry_initial_subscription = False
+        self.legacy_config = False
         self.mismatched_dialect = False
+        self.malformed_frame = False
         self.empty_subscription = False
         self.accept_subscription = True
         self.empty_rest = dict(agent_id="main", items=[], has_more=False, interactions=[], pending_interactions=[])
@@ -80,6 +85,10 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.cookies.get("rc_session"), "synthetic-cookie")
         if path == "/v1/remote/devices":
             return web.json_response(dict(devices=[dict(device_id="d", alias="Demo", status="online")]))
+        if path.endswith("/oauth/userinfo"):
+            self.assertEqual(request.method, "GET")
+            return web.json_response(dict(kind="ok", userInfo=dict(userId="user-123", nickname="Demo User",
+                                                                    username="demo", email="demo@example.com")))
         if path.endswith('/models'):
             self.assertEqual(request.method, 'GET')
             return web.json_response(dict(code=0, data=CATALOG))
@@ -88,6 +97,8 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             return web.json_response(dict(code=0, data=dict(default_model='reasoner')))
         if path.endswith('/status'):
             self.assertEqual(request.method, 'GET')
+            if self.legacy_config:
+                return web.json_response(dict(code=40401, data={}), status=404)
             return web.json_response(dict(code=0, data=dict(busy=False, model=self.settings['model'],
                 thinking_level=self.settings['thinking'], permission=self.settings['permission_mode'])))
         if path.endswith('/profile'):
@@ -112,6 +123,8 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(body, dict(metadata=dict(cwd='/demo/项目 & test')))
                 return web.json_response(dict(code=0, data=dict(id=self.created_id, metadata=body['metadata'])))
             return web.json_response(dict(code=0, data=dict(items=[dict(id="s", title="Synthetic")], has_more=False)))
+        if path.endswith("/sessions/s") and request.method == "GET":
+            return web.json_response(dict(code=0, data=dict(agent_config=dict(model=self.settings['model']))))
         if path.endswith("/transcript") or path.endswith("/agents/main/turns"):
             if request.query['page_size'] == '2':
                 before = request.query.get('before_turn', request.query.get('before_ordinal'))
@@ -155,6 +168,24 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             hello_payload = dict(protocol_version=self.protocol)
             if self.transcript:
                 hello_payload["max_event_buffer_size"] = 1000
+            if self.legacy_protocol:
+                subscribe = await ws.receive_json()
+                self.assertEqual(subscribe, dict(type="subscribe", request_id="legacy-sub",
+                                                 session_id="s", agent_ids=["main"]))
+                await ws.send_json(dict(type="ping"))
+                await ws.send_json(dict(type="response", request_id=10, code=0))
+                base = dict(session_id="s", agent_id="main")
+                await ws.send_json(dict(**base, type="turns", turns=[dict(turn_id="t", items=[dict(item_id="i", type="assistant_message", text="你好")])], has_more=False))
+                await ws.send_json(dict(**base, type="item.delta", turn_id="t", item_id="i", field="text", delta=f"世界{self.ws_count}"))
+                await ws.send_json(dict(type="ping", payload=dict(nonce="test")))
+                pong = await ws.receive_json()
+                self.assertEqual(pong, dict(type="pong", payload=dict(nonce="test")))
+                if self.ws_count == 1:
+                    await asyncio.sleep(0.15)
+                    await ws.close()
+                else:
+                    await ws.receive()
+                return ws
             await ws.send_json(dict(type="server_hello", payload=hello_payload))
             if self.protocol != 2:
                 await ws.receive()
@@ -164,14 +195,32 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hello["type"], "client_hello")
             expected = dict(session_id="s", transcript={"main": "delta", "*": "off"}) if self.transcript else dict(session_id="s", agent_ids=["main"])
             self.assertEqual(subscribe, dict(type="subscribe_v2", id="sub", payload=expected))
-            ack = dict(type="ack", id="sub", code=0, payload=dict(accepted=["s"] if self.accept_subscription else [], not_found=[] if self.accept_subscription else ["s"]))
+            if self.malformed_frame:
+                await ws.send_str("{")
+                await ws.receive()
+                return ws
+            wire_transcript = self.transcript
+            subscription_id = "sub"
+            if self.reject_legacy_subscription:
+                await ws.send_json(dict(type="ack", id="sub", code=1, msg="invalid subscribe_v2 payload", payload={}))
+                subscribe = await ws.receive_json()
+                self.assertEqual(subscribe, dict(type="subscribe_v2", id="sub-transcript",
+                                                 payload=dict(session_id="s", transcript={"main": "delta", "*": "off"})))
+                wire_transcript = True
+                subscription_id = "sub-transcript"
+            ack = dict(type="ack", id=subscription_id, code=0, payload=dict(accepted=["s"] if self.accept_subscription else [], not_found=[] if self.accept_subscription else ["s"]))
             if not self.accept_subscription:
                 await ws.send_json(ack)
                 await ws.receive()
                 return ws
+            if self.retry_initial_subscription and self.ws_count == 1:
+                await ws.send_json(dict(type="ack", id=subscription_id, code=0,
+                                         payload=dict(accepted=[], not_found=["s"])))
+                await ws.close()
+                return ws
             if self.empty_subscription:
                 await ws.send_json(ack)
-                if not self.transcript:
+                if not wire_transcript:
                     await ws.send_json(dict(type="turns", session_id="s", agent_id="main", turns=[], has_more=False))
                 receiving = asyncio.create_task(ws.receive())
                 prompted = asyncio.create_task(self.first_prompt.wait())
@@ -183,7 +232,7 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
                     for task in (receiving, prompted):
                         task.cancel()
                     await asyncio.gather(receiving, prompted, return_exceptions=True)
-                if self.transcript:
+                if wire_transcript:
                     from test_transcript import reset, append
                     await ws.send_json(reset())
                     await ws.send_json(append(4, "first reply", 11))
@@ -198,10 +247,14 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
                 await ws.receive()
                 return ws
             base = dict(session_id="s", agent_id="main")
-            if self.transcript:
+            if wire_transcript:
                 from test_transcript import reset, append
                 await ws.send_json(reset())
                 await ws.send_json(ack)
+                await ws.send_json(dict(type="event.session.work_changed", session_id="s", payload={}))
+                await ws.send_json(dict(type="session.meta.updated", session_id="s", payload={}))
+                await ws.send_json(dict(type="interaction", session_id="s", interaction_id="approval-1",
+                                         status="pending", kind="approval", question="Confirm"))
                 await ws.send_json(append(4, f"世界{self.ws_count}", 11))
             else:
                 await ws.send_json(ack)
@@ -241,6 +294,66 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         await self.client.logout()
         self.assertIsNone(self.client.store.load())
 
+    async def test_account_profile_reads_remote_identity(self):
+        await self.login()
+        self.client.device_id = "current"
+        info = await self.client.account_profile("d", [dict(device_id="d", status="online")])
+        self.assertEqual(info["user_id"], "user-123")
+        self.assertEqual(info["nickname"], "Demo User")
+        self.assertEqual(info["username"], "demo")
+        self.assertIn(("GET", "/devices/d/api/v1/oauth/userinfo"), self.calls)
+        self.assertEqual(self.client.device_id, "current")
+
+    async def test_sessions_rejects_non_boolean_has_more(self):
+        async def malformed(method, path, **kwargs):
+            return dict(items=[], has_more="false")
+        self.client.request = malformed
+        with self.assertRaises(ProtocolError):
+            await self.client.sessions()
+
+    async def test_prompt_rejects_directional_format_controls_but_keeps_punctuation(self):
+        self.client.device_id = "d"
+        async def accepted(method, path, **kwargs):
+            return {}
+        self.client.request = accepted
+        await self.client.prompt("s", "你好，世界！")
+        with self.assertRaises(APIError):
+            await self.client.prompt("s", "hello\u202e.txt")
+
+    async def test_auth_rejection_requires_explicit_invalid_token_signal(self):
+        self.assertFalse(RemoteClient._auth_rejection(400, {"error": "invalid_request"}))
+        self.assertFalse(RemoteClient._auth_rejection(403, {"error": "forbidden"}))
+        self.assertFalse(RemoteClient._auth_rejection(403, {"error": "unauthorized"}))
+        self.assertFalse(RemoteClient._auth_rejection(403, {"message": "unauthorized by policy"}))
+        self.assertTrue(RemoteClient._auth_rejection(400, {"error": "invalid_grant"}))
+        self.assertFalse(RemoteClient._auth_rejection(403, {"code": 40101}))
+
+    async def test_explicit_auth_override_keeps_endpoint_error_non_auth(self):
+        self.assertFalse(APIError("endpoint", 401, auth_invalid=False).auth_invalid)
+        self.assertTrue(APIError("expired", "40101").auth_invalid)
+
+    async def test_generic_403_does_not_become_global_auth_failure(self):
+        async def forbidden(method, url, **kwargs):
+            return 403, {"error": "unauthorized"}
+        self.client.raw = forbidden
+        with self.assertRaises(APIError) as raised:
+            await self.client.request("GET", "/devices/d/api/v1/sessions")
+        self.assertFalse(raised.exception.auth_invalid)
+
+    async def test_account_profile_validates_envelopes_and_identity_fields(self):
+        async def auth_error(method, path, **kwargs):
+            return dict(code=40101)
+        self.client.request = auth_error
+        with self.assertRaises(APIError) as raised:
+            await self.client.account_profile("d")
+        self.assertTrue(raised.exception.auth_invalid)
+
+        async def request_id(method, path, **kwargs):
+            return dict(id="request-123")
+        self.client.request = request_id
+        with self.assertRaises(ProtocolError):
+            await self.client.account_profile("d")
+
     async def test_ws_reconnect_snapshot_replacement_and_heartbeat(self):
         await self.login()
         model = Conversation("s")
@@ -255,6 +368,74 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(done.wait(), timeout=5)
             self.assertNotIn("世界1", snapshots[-1]["text"])
             self.assertTrue(any(not s["synced"] for s in snapshots))
+            if self.transcript:
+                self.assertIn("approval-1", model.interactions)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_ws_falls_back_when_server_hello_omits_transcript_marker(self):
+        await self.login()
+        self.reject_legacy_subscription = True
+        model = Conversation("s")
+        done = asyncio.Event()
+
+        def publish(snapshot):
+            if "世界2" in snapshot["text"]:
+                done.set()
+
+        task = asyncio.create_task(self.client.stream(model, publish, lambda _: None))
+        try:
+            await asyncio.wait_for(done.wait(), timeout=5)
+            self.assertEqual(model.dialect, "transcript")
+            self.assertIn("世界2", model.snapshot()["text"])
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_ws_supports_legacy_flat_subscribe_without_server_hello(self):
+        await self.login()
+        self.legacy_protocol = True
+        model = Conversation("s")
+        done = asyncio.Event()
+        snapshots = []
+
+        def publish(snapshot):
+            snapshots.append(snapshot)
+            if "世界2" in snapshot["text"]:
+                done.set()
+
+        task = asyncio.create_task(self.client.stream(model, publish, lambda _: None))
+        try:
+            await asyncio.wait_for(done.wait(), timeout=6)
+            self.assertEqual(model.dialect, "conversation")
+            self.assertNotIn("世界1", snapshots[-1]["text"])
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_ws_malformed_frame_becomes_protocol_error(self):
+        await self.login()
+        self.malformed_frame = True
+        model = Conversation("s")
+        with self.assertRaises(ProtocolError):
+            await asyncio.wait_for(self.client.stream(model, lambda _: None, lambda _: None), timeout=5)
+
+    async def test_new_session_retries_transient_subscription_until_synced(self):
+        await self.login()
+        self.retry_initial_subscription = True
+        model = Conversation("s", created=True)
+        done = asyncio.Event()
+
+        def publish(snapshot):
+            if snapshot["synced"] and "世界2" in snapshot["text"]:
+                done.set()
+
+        task = asyncio.create_task(self.client.stream(model, publish, lambda _: None))
+        try:
+            await asyncio.wait_for(done.wait(), timeout=6)
+            self.assertTrue(model.synced)
+            self.assertFalse(model.created)
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -280,6 +461,26 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['metadata']['cwd'], path)
         self.assertEqual(self.calls.count(('POST', '/devices/d/api/v1/sessions')), 1)
 
+    async def test_create_session_rejects_malformed_title_and_path_metadata(self):
+        self.client.device_id = "d"
+        async def malformed_title(method, path, **kwargs):
+            return dict(id="new", title=123, metadata=dict(cwd="/demo"))
+        self.client.request = malformed_title
+        with self.assertRaises(ProtocolError):
+            await self.client.create_session("/demo")
+
+        async def malformed_path(method, path, **kwargs):
+            return dict(id="new", title="New", metadata=dict(cwd="/demo\u202e"))
+        self.client.request = malformed_path
+        with self.assertRaises(ProtocolError):
+            await self.client.create_session("/demo")
+
+        async def null_metadata(method, path, **kwargs):
+            return dict(id="new", title=None, metadata=None)
+        self.client.request = null_metadata
+        result = await self.client.create_session("/demo")
+        self.assertEqual(result["metadata"], {})
+
     async def test_incompatible_protocol_fails_closed(self):
         await self.login()
         self.protocol = 999
@@ -300,6 +501,16 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.profile_bodies, [dict(agent_config=dict(thinking='max'))])
         self.assertEqual(actual['permission_mode'], 'auto')
         self.assertEqual(actual['thinking'], 'max')
+
+    async def test_legacy_server_without_status_uses_profile_and_defaults(self):
+        await self.login()
+        self.legacy_config = True
+        options = SessionOptions(await self.client.session_options('s'))
+        self.assertEqual(options.values['model'], self.settings['model'])
+        actual = await self.client.configure_session(
+            's', dict(model='reasoner', thinking='max', permission_mode='auto'))
+        self.assertEqual(actual, dict(model='reasoner', thinking='max', permission_mode='auto'))
+        self.assertEqual(self.profile_bodies[-1], dict(agent_config=dict(model='reasoner', thinking='max', permission_mode='auto')))
 
     async def test_initial_rest_history_despite_empty_live_then_more_for_both_dialects(self):
         await self.login()

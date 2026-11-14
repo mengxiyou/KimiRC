@@ -3,8 +3,9 @@ CHUNK = 6000
 VISIBLE_ITEMS = 32
 
 
-def entry(key, title, body, clipped=False):
-    return dict(id=key, title=title, text=body, preview=" ".join(body[:180].split()), clipped=clipped)
+def entry(key, title, body, clipped=False, role=None):
+    return dict(id=key, title=title, text=body, preview=" ".join(body[:180].split()),
+                clipped=clipped, **({"role": role} if role else {}))
 
 
 class FoldState:
@@ -48,6 +49,11 @@ class FoldState:
     def move(self, direction):
         if self.entries:
             self.selected = self.entries[max(0, min(len(self.entries) - 1, self.index + direction))]["id"]
+
+    def move_to_boundary(self, direction):
+        messages = [item for item in self.entries if not item.get("action")]
+        if messages:
+            self.selected = messages[0 if direction < 0 else -1]["id"]
 
     def toggle(self):
         if self.selected is not None:

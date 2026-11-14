@@ -5,6 +5,7 @@ import posixpath
 import re
 
 from protocol import ProtocolError, plain
+from text_safety import is_disallowed_path_control
 
 MAX_DIRECTORIES = 200
 
@@ -14,7 +15,8 @@ def path_module(path):
 
 
 def absolute_directory(value):
-    if not isinstance(value, str) or not value or len(value) > 2048 or re.search(r"[\x00-\x1f\x7f]", value):
+    if (not isinstance(value, str) or not value or len(value) > 2048
+            or any(is_disallowed_path_control(char) for char in value)):
         raise ProtocolError(t("目录路径无效，请填写电脑上的绝对路径"))
     module = path_module(value)
     drive, tail = module.splitdrive(value)
@@ -34,7 +36,8 @@ def parent_directory(value):
 
 def child_directory(root, name):
     root = absolute_directory(root)
-    if not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name or re.search(r"[\x00-\x1f\x7f]", name):
+    if (not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name
+            or any(is_disallowed_path_control(char) for char in name)):
         raise ProtocolError(t("目录列表包含无效名称"))
     module = path_module(root)
     result = absolute_directory(module.join(root, name))

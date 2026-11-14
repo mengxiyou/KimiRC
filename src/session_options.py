@@ -98,6 +98,20 @@ class SessionOptions:
         if field == "model" and self.values["thinking"] not in self.choices("thinking"):
             self.values["thinking"] = self.models[value]["default"]
 
+    def apply_last(self, values):
+        """Apply a previously saved local default where this remote catalog allows it."""
+        if not isinstance(values, dict):
+            return
+        model = values.get("model")
+        if model in self.models:
+            self.select("model", model)
+        thinking = values.get("thinking")
+        if thinking in self.choices("thinking"):
+            self.select("thinking", thinking)
+        permission = values.get("permission_mode")
+        if permission in self.choices("permission_mode"):
+            self.select("permission_mode", permission)
+
     def validate(self, values):
         values = config_patch(values)
         if set(values) != set(FIELDS) or values["model"] not in self.models:
@@ -124,7 +138,8 @@ class SessionOptions:
 
 
 def field_label(field):
-    return {"model": t("模型"), "thinking": t("思考强度"), "permission_mode": t("权限")}[field]
+    return {"model": t("模型"), "thinking": t("思考强度"), "permission_mode": t("权限"),
+            "display_mode": t("显示模式")}[field]
 
 
 def permission_description(mode):

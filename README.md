@@ -4,27 +4,28 @@
 
 作者：梦西游啊游 / mengxiyou · gzp16@163.com · [GitHub](https://github.com/mengxiyou/KimiRC)
 
-这是独立开发的客户端，并非 Moonshot 官方应用。当前公开版本为 **1.0.0**。
+这是独立开发的客户端，并非 Moonshot 官方应用。本源码版本为 **1.0.1**；已发布版本以 [Releases](https://github.com/mengxiyou/KimiRC/releases) 为准。
 
 ## 功能
 
 - 官方账号授权、电脑及会话列表；远端目录选择、创建和删除会话。
-- 历史与实时回复合并阅读；默认折叠、手动展开、更多历史和回到最新。
-- 模型、思考强度与权限配置；明确确认的审批和任务中断。
-- 中英文界面、白色/深灰主题、本地拼音；可切换 Enter / Ctrl+Enter 发送。
+- 历史与实时回复合并阅读；默认折叠、手动展开、更多历史和回到最新，超长单条正文按需读取。
+- 模型、思考强度、权限与精简/详细显示在同页用左右或 Z/C 切换，Enter 创建或保存；明确确认的审批和任务中断。
+- 中英文界面、白色/深灰主题、本地拼音候选分页；可切换 Enter / Ctrl+Enter 发送。
 - 启动加载画面、隐藏鼠标、键盘导航；短 ESC 返回，长 ESC 退出。
 
 需联网、同一 Kimi 账号，以及持续运行 `kimi rc` 的电脑。附件、音频和复杂交互提问暂不支持，请在电脑端处理。接口并非稳定的第三方 SDK，兼容依据和限制见 [协议说明](docs/PROTOCOL.md)。
 
 ![会话界面](release/screenshots/thread.png)
 ![中文输入](release/screenshots/pinyin.png)
+![会话配置](release/screenshots/configuration.png)
 
 ## 安装与使用
 
 从 [Releases](https://github.com/mengxiyou/KimiRC/releases) 下载 ARM64 `.deb`，在设备上安装：
 
 ```bash
-sudo apt install ./kimi-remote_1.0.0-1_arm64.deb
+sudo apt install ./kimi-remote_1.0.1-1_arm64.deb
 ```
 
 电脑端启动 `kimi rc`，再从 Cardputer 启动器打开 KimiRC，首次按 6 登录并用手机完成授权。后续启动自动恢复登录。首页 `7 设置 → 关于` 显示版本和联系信息。
@@ -52,6 +53,7 @@ bash scripts/dev.sh package
 
 - `src/`：原生界面、官方协议适配、历史模型、拼音和认证存储。
 - `native/`、`compositor/`：应用内屏宿主及输入席位适配。
+- `xkb/`：App 范围的 Cardputer 键盘布局。
 - `scripts/`：开发、打包和设备验证；`tests/`：自动检查。
 - `app-builder.json`：公开版本与商店资料；`upstream.lock.json`：协议参考提交。
 

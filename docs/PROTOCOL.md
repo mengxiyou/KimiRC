@@ -8,7 +8,7 @@ KimiRC 使用 GTK3/PyGObject 原生控件，不包含浏览器。网络在独立
 - 公网远控：`code-rc.kimi.com`，账号交换 Cookie 后读取设备、会话和远端目录。
 - 会话：官方 REST 与 WebSocket，支持历史读取、流式回复、创建/删除、模型与权限配置、中断及单次审批。
 
-参考 [MoonshotAI/kimi-code](https://github.com/MoonshotAI/kimi-code) 的固定提交，完整文件列表见 `upstream.lock.json`。Kimi Code 2.4.1 使用 transcript reset/ops，2.5.2 使用 turns/item 增量；两者都称 protocol 2，客户端依据已知 hello 结构选择适配器。未知结构和未同步状态禁止业务写入。
+参考 [MoonshotAI/kimi-code](https://github.com/MoonshotAI/kimi-code) 的固定提交，完整文件列表见 `upstream.lock.json`。Kimi Code 2.4.1 使用 transcript reset/ops，2.5.2 使用 turns/item 增量；两者都称 protocol 2。部分 2.5 服务端的 `server_hello` 只有通用 capabilities，未带旧的 transcript 标志，但仍要求 `subscribe_v2.payload.transcript`；另有较早服务端不发送 `server_hello`，直接接受扁平 `subscribe` 并返回 `response`。客户端按握手结果选择路径，收到明确 `invalid subscribe_v2 payload` 后在同一连接回退一次；malformed ping 不得被当作本地格式异常。未知结构和未同步状态禁止业务写入。
 
 历史 REST 仅提供阅读内容，不恢复旧审批或建立虚假的可写状态。系统事件从阅读界面过滤；按稳定条目标识合并历史与增量。写请求必须由用户操作触发，失败不自动重发。已有会话配置只提交实际变化，并读回检查。
 

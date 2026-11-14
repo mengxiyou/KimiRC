@@ -44,7 +44,7 @@ def build_package(output, maintainer=MAINTAINER):
             path.write_text(data, encoding="utf-8")
             path.chmod(mode)
 
-        for directory in ("src", "compositor"):
+        for directory in ("src", "compositor", "xkb"):
             shutil.copytree(ROOT / directory, share / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         write_theme(share / "cursors")

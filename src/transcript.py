@@ -80,11 +80,19 @@ class TranscriptAdapter:
 
     def reset(self, snapshot, has_more=False):
         self.model.items.clear()
+        # A reset replaces the authoritative live baseline. Any interaction
+        # absent from its snapshot is stale and must not remain actionable.
+        self.model.interactions.clear()
         self.lengths.clear()
         self.clipped.clear()
         self.raw_text.clear()
         self.model.has_more = has_more or bool(snapshot.get("hasMoreOlder"))
         self.model.running = False
+        self.model.activity_known = False
+        self.model.busy = None
+        self.model.phase = None
+        self.model.compacting = False
+        self.model.activity_revision += 1
         for item in snapshot["items"]:
             if item.get("kind") == "turn":
                 self.upsert_turn(item)

@@ -78,14 +78,32 @@ class FoldingTest(unittest.TestCase):
             state.move(-1)
         self.assertEqual(state.index, 0)
 
+    def test_boundary_jumps(self):
+        state = FoldState()
+        state.replace([entry(str(i), "Kimi", "reply") for i in range(4)])
+        state.move_to_boundary(-1)
+        self.assertEqual(state.selected, "0")
+        state.move_to_boundary(1)
+        self.assertEqual(state.selected, "3")
+
+    def test_boundary_jumps_skip_action_rows(self):
+        state = FoldState()
+        state.replace([dict(id=("ui", "more"), title="More", text="", action="more"),
+                       entry("first", "You", "question"), entry("last", "Kimi", "reply")])
+        state.move_to_boundary(-1)
+        self.assertEqual(state.selected, "first")
+        state.move_to_boundary(1)
+        self.assertEqual(state.selected, "last")
+
     def test_live_entries_keep_ids_types_and_total_text_bound(self):
         model = Conversation("s")
         for i in range(MAX_ITEMS):
             model.put("turn", dict(item_id=str(i), type="assistant_message", text=str(i) + "x" * 8100))
         snapshot = model.snapshot()
         self.assertEqual(len(snapshot["entries"]), MAX_ITEMS)
-        self.assertLessEqual(sum(len(item["text"]) for item in snapshot["entries"]), MAX_VIEW)
-        self.assertTrue(snapshot["entries"][0]["clipped"])
+        self.assertLessEqual(len(snapshot["text"]), MAX_VIEW)
+        self.assertFalse(snapshot["entries"][0]["clipped"])
+        self.assertGreater(sum(len(item["text"]) for item in snapshot["entries"]), MAX_VIEW)
         self.assertFalse(snapshot["entries"][-1]["clipped"])
         self.assertEqual(snapshot["entries"][-1]["id"], ("turn", str(MAX_ITEMS - 1)))
 

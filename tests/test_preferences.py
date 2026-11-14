@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from preferences import Preferences, system_language
+from preferences import Preferences, system_language, session_key
 from i18n import ENGLISH, set_language, t
 from protocol import Conversation
 from history import history_page
@@ -76,6 +76,36 @@ class PreferenceTest(unittest.TestCase):
             self.assertEqual(Preferences(directory).send_key, "ctrl_enter")
             with self.assertRaises(ValueError):
                 prefs.save("en", "dark", "unknown")
+
+    def test_input_display_and_session_defaults_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefs = Preferences(directory)
+            self.assertEqual((prefs.input_method, prefs.display_mode), ("english", "compact"))
+            prefs.save("zh", "dark", "enter", "pinyin", "detailed")
+            prefs.save_session_mode("device", "session", "compact")
+            prefs.save_last_session_config(dict(model="kimi", thinking="high",
+                                                permission_mode="manual", display_mode="detailed"))
+            loaded = Preferences(directory)
+            self.assertEqual((loaded.input_method, loaded.display_mode), ("pinyin", "detailed"))
+            self.assertEqual(loaded.session_display_mode("device", "session"), "compact")
+            self.assertEqual(loaded.session_display_mode("other", "session"), "detailed")
+            self.assertEqual(loaded.last_session_config["model"], "kimi")
+            stored = json.loads(loaded.path.read_text(encoding="utf-8"))
+            self.assertIn(session_key("device", "session"), stored["session_modes"])
+
+    def test_session_modes_are_bounded_lru_and_deleted_sessions_are_pruned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefs = Preferences(directory)
+            for index in range(65):
+                prefs.save_session_mode("device", "session-" + str(index), "compact")
+            loaded = Preferences(directory)
+            self.assertEqual(len(loaded.session_modes), 64)
+            self.assertNotIn(session_key("device", "session-0"), loaded.session_modes)
+            self.assertIn(session_key("device", "session-64"), loaded.session_modes)
+            loaded.save_session_mode("device", "session-1", "detailed")
+            self.assertIn(session_key("device", "session-1"), loaded.session_modes)
+            loaded.forget_session_mode("device", "session-1")
+            self.assertNotIn(session_key("device", "session-1"), loaded.session_modes)
 
     def test_app_translation_coverage_and_template_fields(self):
         messages = set()

@@ -19,10 +19,10 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(parent_directory('\\\\server\\share\\project'), '\\\\server\\share\\')
 
     def test_reject_relative_paths_and_escaping_server_entries(self):
-        for path in ('', 'project', 'D:relative', '\\rooted', '~/project', '/bad\npath'):
+        for path in ('', 'project', 'D:relative', '\\rooted', '~/project', '/bad\npath', '/bad\u202eproject'):
             with self.assertRaises(ProtocolError):
                 absolute_directory(path)
-        for name in ('..', '/escape', 'bad/name', 'D:\\escape', 'bad\x00name'):
+        for name in ('..', '/escape', 'bad/name', 'D:\\escape', 'bad\x00name', 'bad\u202e-name'):
             with self.assertRaises(ProtocolError):
                 child_directory('/demo', name)
         with self.assertRaises(ProtocolError):

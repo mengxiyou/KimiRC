@@ -17,6 +17,7 @@ def signature(item):
 class Timeline:
     def __init__(self):
         self.history = OrderedDict()
+        self.hydrated = OrderedDict()
         self.baselines = {}
         self.live = []
         self.cursor = None
@@ -38,6 +39,30 @@ class Timeline:
             if key[0] in removed_turns or key in removed_items:
                 del self.history[key]
                 self.baselines.pop(key, None)
+        for key in list(self.hydrated):
+            if key[0] in removed_turns or key in removed_items:
+                del self.hydrated[key]
+
+    def hydrate(self, item):
+        """Replace one clipped live item with its complete REST projection."""
+        key = item.get("id") if isinstance(item, dict) else None
+        if key is None or not isinstance(item.get("text"), str):
+            raise ProtocolError(t("历史正文格式不兼容"))
+        existing = self.history.get(key) or self.hydrated.get(key)
+        if existing is not None and not existing.get("clipped") and len(existing["text"]) >= len(item["text"]):
+            return False
+        if key in self.history:
+            self.history[key] = item
+        else:
+            self.hydrated[key] = item
+            self.hydrated.move_to_end(key)
+            while len(self.hydrated) > 8:
+                self.hydrated.popitem(last=False)
+        live_item = next((value for value in self.live if value.get("id") == key), None)
+        self.baselines[key] = signature(live_item) if live_item is not None else signature(item)
+        self.ready = True
+        self.revision += 1
+        return True
 
     def prepend(self, page, checkpoint):
         if page["has_more"] and (page["cursor"] is None or page["cursor"] == self.cursor):
@@ -58,6 +83,8 @@ class Timeline:
 
     def entries(self):
         merged = OrderedDict(self.history)
+        for item in self.hydrated.values():
+            merged[item["id"]] = item
         for item in self.live:
             key = item["id"]
             saved = merged.get(key)

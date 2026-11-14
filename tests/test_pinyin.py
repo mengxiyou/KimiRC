@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from pinyin_input import PinyinEngine, MAX_PINYIN
+from pinyin_input import PinyinEngine, MAX_PINYIN, PRELOAD_CANDIDATES
 
 
 @unittest.skipUnless(ctypes.util.find_library("pinyin"), "Requires system libpinyin15")
@@ -38,3 +38,10 @@ class PinyinTest(unittest.TestCase):
         for invalid in ("a" * (MAX_PINYIN + 1), "你好", "ni hao"):
             with self.assertRaises(ValueError):
                 self.engine.update(invalid)
+
+    def test_full_candidate_count_is_lazy(self):
+        self.engine.update("ni")
+        self.assertGreater(len(self.engine.candidates), 60)
+        self.assertEqual(len(self.engine.candidates.values), PRELOAD_CANDIDATES)
+        self.assertTrue(self.engine.candidates[60])
+        self.assertEqual(len(self.engine.candidates.values), PRELOAD_CANDIDATES + 1)

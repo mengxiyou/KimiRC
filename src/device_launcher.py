@@ -43,7 +43,8 @@ def internal_input_seat():
 
 def compositor_environment(base, device, runtime, uid, input_seat):
     environment = dict(base)
-    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET",
+                "XKB_CONFIG_ROOT", "XKB_DEFAULT_VARIANT", "XKB_DEFAULT_OPTIONS"):
         environment.pop(key, None)
     environment.update(
         XDG_RUNTIME_DIR=str(runtime),
@@ -58,6 +59,12 @@ def compositor_environment(base, device, runtime, uid, input_seat):
         XCURSOR_SIZE="16",
         XCURSOR_THEME="kimi-remote-hidden",
         XCURSOR_PATH=str(ROOT / "cursors"),
+        # The Cardputer matrix has raw positions 85/89 (XKB 93/97) that stock
+        # evdev+us leaves as NoSymbol. Keep the correction private to this
+        # compositor and retain the normal PC/US map for every other key.
+        XKB_CONFIG_EXTRA_PATH=str(ROOT / "xkb"),
+        XKB_DEFAULT_RULES="kimi",
+        XKB_DEFAULT_MODEL="cardputer",
         XKB_DEFAULT_LAYOUT="us",
         KIMI_REMOTE_DEVICE="1",
         KIMI_REMOTE_INPUT_SEAT=input_seat,
@@ -82,6 +89,9 @@ def main():
         input_seat = internal_input_seat()
         if not (ROOT / "lib/libkimi-seat.so").is_file():
             raise RuntimeError("缺少键盘适配组件，请重新安装 Kimi Remote 软件包")
+        for relative in ("rules/kimi", "keycodes/kimi", "symbols/kimi"):
+            if not (ROOT / "xkb" / relative).is_file():
+                raise RuntimeError("缺少 XKB 配置，请重新安装 Kimi Remote 软件包")
         if not os.access(device, os.R_OK | os.W_OK):
             raise RuntimeError("当前用户没有内置屏幕权限，请检查 video/render 组")
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))

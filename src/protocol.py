@@ -41,8 +41,9 @@ def bounded_item(item):
 
 
 class Conversation:
-    def __init__(self, session_id):
+    def __init__(self, session_id, created=False):
         self.session_id = session_id
+        self.created = bool(created)
         self.agent_id = None
         self.items = OrderedDict()
         self.interactions = OrderedDict()
@@ -63,6 +64,12 @@ class Conversation:
     def disconnected(self):
         self.synced = False
         self.interactions.clear()
+        self.running = False
+        self.activity_known = False
+        self.busy = None
+        self.phase = None
+        self.compacting = False
+        self.activity_revision += 1
 
     def running_state(self, running, phase=None):
         self.running, self.activity_known, self.busy = running, True, None
@@ -117,6 +124,15 @@ class Conversation:
             if not isinstance(frame.get("turns"), list):
                 raise ProtocolError(t("缺少会话历史"))
             self.items.clear()
+            # A turns frame is an authoritative baseline. Do not carry an
+            # approval or runtime state from the previous baseline into it.
+            self.interactions.clear()
+            self.running = False
+            self.activity_known = False
+            self.busy = None
+            self.phase = None
+            self.compacting = False
+            self.activity_revision += 1
             self.system_turns = {turn["turn_id"] for turn in frame["turns"] if turn.get("kind") == "system"}
             self.has_more = bool(frame.get("has_more"))
             for turn in sorted(frame["turns"], key=lambda value: value.get("ordinal", 0)):
@@ -193,18 +209,16 @@ class Conversation:
             elif kind == "notification":
                 text = item.get("title", "") + "\n" + item.get("body", "")
             blocks.append(title + "\n" + (text or "…"))
-            entries.append(entry(key, title, text, item.get("clipped", False)))
+            entries.append(entry(key, title, text, item.get("clipped", False), role=kind))
         text = "\n\n".join(blocks)
         clipped = len(text) > MAX_VIEW
         if clipped:
             text = text[-MAX_VIEW:]
-        remaining = MAX_VIEW
-        for item in reversed(entries):
-            body = item["text"]
-            if len(body) > remaining:
-                item["text"] = body[-remaining:] if remaining else ""
-                item["clipped"] = True
-            remaining -= len(item["text"])
-        return dict(text=text, entries=entries, has_more=self.has_more or clipped, synced=self.synced, running=self.running,
+        # Keep each bounded item intact. The GTK view already renders only a
+        # 32-row window and one selected body at a time; truncating the
+        # aggregate snapshot used to turn older entries into an empty `…`.
+        # `text` remains bounded for diagnostics and compatibility, while
+        # `entries` are the lazy, per-message view consumed by the UI.
+        return dict(text=text, entries=entries, has_more=self.has_more, synced=self.synced, running=self.running,
                     activity=self.activity(), removed_turns=list(self.removed_turns), removed_items=list(self.removed_items),
                     interactions=copy.deepcopy(list(self.interactions.values())), notice=self.notice)

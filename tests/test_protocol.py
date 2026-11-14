@@ -30,6 +30,16 @@ class ConversationTest(unittest.TestCase):
         self.assertNotIn("世界", model.snapshot()["text"])
         self.assertTrue(model.synced)
 
+    def test_new_baseline_clears_old_approval_and_runtime_state(self):
+        model = Conversation("s")
+        model.apply(frame("turns", turns=[dict(turn_id="t", status="running", items=[])]))
+        model.apply(frame("interaction", interaction_id="old", kind="approval", status="pending"))
+        model.runtime_status(dict(busy=True))
+        model.apply(frame("turns", turns=[]))
+        self.assertFalse(model.interactions)
+        self.assertEqual(model.activity(), "unknown")
+        self.assertIsNone(model.busy)
+
     def test_bounds_and_agent_isolation(self):
         model = Conversation("s")
         model.apply(frame("turns", turns=[]))
@@ -72,6 +82,16 @@ class ConversationTest(unittest.TestCase):
         model.apply(frame("turns", turns=[dict(turn_id="new", ordinal=2, items=[dict(item_id="b", type="assistant_message", text="second")]), dict(turn_id="old", ordinal=1, items=[dict(item_id="a", type="assistant_message", text="first")])]))
         text = model.snapshot()["text"]
         self.assertLess(text.index("first"), text.index("second"))
+
+    def test_snapshot_entries_keep_message_roles_for_filtered_views(self):
+        model = Conversation("s")
+        model.apply(frame("turns", turns=[dict(turn_id="t", items=[
+            dict(item_id="u", type="user_message", text="question"),
+            dict(item_id="r", type="reasoning", text="thinking"),
+            dict(item_id="tool", type="tool_call", name="Shell", output="done"),
+            dict(item_id="a", type="assistant_message", text="answer")])]))
+        self.assertEqual([item["role"] for item in model.snapshot()["entries"]],
+                         ["user_message", "reasoning", "tool_call", "assistant_message"])
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX credentials")
