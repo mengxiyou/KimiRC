@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import tempfile
 
 from policy import private_directory
 
@@ -84,6 +83,7 @@ class Preferences:
 
     def save(self, language, theme, send_key=None, input_method=None, display_mode=None,
              session_modes=None, last_session_config=None):
+        import tempfile
         send_key = self.send_key if send_key is None else send_key
         input_method = self.input_method if input_method is None else input_method
         display_mode = self.display_mode if display_mode is None else display_mode

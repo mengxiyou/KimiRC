@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """在内屏通过内置键盘 evdev 通路检查离线界面，结束时恢复启动器。"""
+import argparse
 import json
 import os
 import shutil
 import signal
-import shlex
+import select
 import struct
 import subprocess
 import tempfile
@@ -92,6 +93,16 @@ def has_page_pixels(display, mode, home=False):
     return sum(value > 24 for value in content) > 320 * 170
 
 
+def startup_page_visible(display, mode, log):
+    stage = 'devices_painted' if mode == 'demo' else 'login_painted'
+    try:
+        with log.open(errors='replace') as stream:
+            painted = any(line.startswith(f'[startup] stage={stage} ') for line in stream)
+    except FileNotFoundError:
+        return False
+    return painted and has_page_pixels(display, mode, home=True)
+
+
 def app_environment(process, config):
     for path in Path('/proc').iterdir():
         if not path.name.isdigit():
@@ -100,9 +111,17 @@ def app_environment(process, config):
             if os.getpgid(int(path.name)) != process.pid:
                 continue
             values = dict(item.split(b'=', 1) for item in (path / 'environ').read_bytes().split(b'\0') if b'=' in item)
-            if values.get(b'XDG_CONFIG_HOME') == os.fsencode(config) and values.get(b'WAYLAND_DISPLAY'):
-                return {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}',
-                        'WAYLAND_DISPLAY': os.fsdecode(values[b'WAYLAND_DISPLAY'])}
+            if values.get(b'XDG_CONFIG_HOME') != os.fsencode(config):
+                continue
+            runtime = Path(os.fsdecode(values.get(b'XDG_RUNTIME_DIR', os.fsencode(f'/run/user/{os.getuid()}'))))
+            # /proc/PID/environ exposes the prepared client's original env.
+            # Its private compositor publishes the selected socket at handoff.
+            if values.get(b'KIMI_REMOTE_HANDOFF'):
+                name = (Path(os.fsdecode(values[b'KIMI_REMOTE_HANDOFF'])) / 'offered').read_text().strip()
+            else:
+                name = os.fsdecode(values.get(b'WAYLAND_DISPLAY', b''))
+            if name and '/' not in name and (runtime / name).is_socket():
+                return {**os.environ, 'XDG_RUNTIME_DIR': str(runtime), 'WAYLAND_DISPLAY': name}
         except (OSError, ProcessLookupError):
             continue
     return None
@@ -128,18 +147,39 @@ def memory_snapshot(process):
             'available_kib': int(info['MemAvailable'].split()[0])}
 
 
-def check_startup(output):
-    """Hold test-only gates before GTK and after its first frame to inspect both."""
+def logo_pixels(frame):
+    import gi
+    gi.require_version('GdkPixbuf', '2.0')
+    from gi.repository import GdkPixbuf
+    pix = GdkPixbuf.Pixbuf.new_from_file(str(frame))
+    channels = pix.get_n_channels()
+    assert (pix.get_width(), pix.get_height(), pix.get_rowstride()) == (320, 170, 320 * channels)
+    rgb = bytearray(320 * 170 * 3)
+    for channel in range(3):
+        rgb[channel::3] = pix.get_pixels()[channel::channels]
+    return bytes(rgb)
+
+
+def check_startup(output, theme):
+    """Keep GTK and then synthetic account data pending while inspecting the logo."""
     sys.path.insert(0, '/usr/share/kimi-remote/src')
-    from device_launcher import ROOT, compositor_environment, internal_drm_device, internal_input_seat
+    from app_info import startup_image
+    from device_launcher import ROOT, compositor_environment, internal_drm_device, internal_input_seat, session_command
+    language = 'en' if theme == 'dark' else 'zh'
+    image = startup_image(theme, language)
+    frame = logo_pixels(image)
+    suffix = '' if theme == 'dark' else '-light'
     with tempfile.TemporaryDirectory(prefix='kimi-startup-check-') as temporary:
         base = Path(temporary)
         config = base / 'config'
+        preferences = config / 'kimi-remote'
+        preferences.mkdir(parents=True, mode=0o700)
+        (preferences / 'preferences.json').write_text(json.dumps(dict(theme=theme, language=language)))
         env = {**os.environ, 'XDG_CONFIG_HOME': str(config), 'XDG_DATA_HOME': str(base / 'data'),
                'XDG_CACHE_HOME': str(base / 'cache'), 'LC_ALL': 'C.UTF-8', 'LANGUAGE': 'en'}
         env = compositor_environment(env, internal_drm_device(), f'/run/user/{os.getuid()}', os.getuid(), internal_input_seat())
         probe = base / 'probe.py'
-        probe.write_text('''import sys, time
+        probe.write_text('''import os, sys, time
 from pathlib import Path
 base = Path(__file__).parent
 sys.path.insert(0, '/usr/share/kimi-remote/src')
@@ -150,6 +190,8 @@ def gate(name):
         if time.monotonic() > deadline:
             raise RuntimeError('Startup test gate timed out')
         time.sleep(.05)
+assert 'gi' not in sys.modules
+(base / 'backdrop.pid').write_text(os.environ['KIMI_REMOTE_BACKDROP_PID'])
 gate('before-window')
 from startup import StartupWindow, Gtk, create_client
 def factory(**options):
@@ -159,12 +201,14 @@ def factory(**options):
     from controller import Controller
     controller = Controller(demo=True)
     original = controller.mail
-    ready_at = time.monotonic() + 2
     class DelayedMailbox:
         def put(self, *args, **kwargs):
             return original.put(*args, **kwargs)
         def drain(self):
-            return original.drain() if time.monotonic() >= ready_at else []
+            if not (base / 'client-waiting.go').exists():
+                (base / 'client-waiting.ready').touch()
+                return []
+            return original.drain()
     controller.mail = DelayedMailbox()
     return ClientWindow(controller=controller, **options)
 window = StartupWindow(demo=True, fullscreen=True, client_factory=factory)
@@ -173,12 +217,15 @@ try:
 finally:
     window.close()
 ''', encoding='utf-8')
-        process = subprocess.Popen(['labwc', '-C', str(ROOT / 'compositor'), '-S',
-                                    shlex.join(['/usr/bin/python3', str(probe)])],
-                                   env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log = base / 'startup.log'
+        started_at = time.monotonic()
+        with log.open('wb') as trace:
+            process = subprocess.Popen(['labwc', '-C', str(ROOT / 'compositor'), '-S',
+                                        session_command(['/usr/bin/python3', str(probe)], image)],
+                                       env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=trace)
         try:
             display = None
-            for stage in ('before-window', 'loading'):
+            for stage in ('before-window', 'loading', 'client-waiting'):
                 deadline = time.monotonic() + 25
                 while not (base / (stage + '.ready')).exists():
                     if time.monotonic() >= deadline or process.poll() is not None:
@@ -187,25 +234,41 @@ finally:
                 display = app_environment(process, config)
                 if not display:
                     raise RuntimeError('Startup probe has no display')
-                with_cursor = subprocess.check_output(['grim', '-c', '-o', 'SPI-1', '-t', 'ppm', '-'], env=display, timeout=10)
+                while True:
+                    with_cursor = subprocess.check_output(['grim', '-c', '-o', 'SPI-1', '-t', 'ppm', '-'], env=display, timeout=10)
+                    header, size, maximum, pixels = with_cursor.split(b'\n', 3)
+                    assert (header, size, maximum) == (b'P6', b'320 170', b'255')
+                    if pixels == frame:
+                        break
+                    if time.monotonic() >= deadline or process.poll() is not None:
+                        raise RuntimeError(f'Missing or obscured {theme} logo at {stage}')
+                    time.sleep(.05)
+                observed_seconds = round(time.monotonic() - started_at, 3)
                 without_cursor = subprocess.check_output(['grim', '-o', 'SPI-1', '-t', 'ppm', '-'], env=display, timeout=10)
                 if with_cursor != without_cursor:
                     raise RuntimeError(f'Visible mouse pointer at {stage}')
-                run(['grim', '-c', '-o', 'SPI-1', str(output / f'startup-{stage}.png')], env=display)
-                report(startup_stage=stage, pointer_pixels=0, main_imported=False)
+                run(['grim', '-c', '-o', 'SPI-1', str(output / f'startup-{stage}{suffix}.png')], env=display)
+                report(startup_stage=stage, theme=theme, logo='matched', observed_seconds=observed_seconds,
+                       pointer_pixels=0, main_imported=stage == 'client-waiting')
                 (base / (stage + '.go')).touch()
             deadline = time.monotonic() + 25
-            while not has_page_pixels(display, 'demo', home=True):
+            while not startup_page_visible(display, 'demo', log):
                 if time.monotonic() >= deadline or process.poll() is not None:
                     raise RuntimeError('Startup did not hand off to the home page')
                 time.sleep(.2)
-            run(['grim', '-c', '-o', 'SPI-1', str(output / 'startup-home.png')], env=display)
+            run(['grim', '-c', '-o', 'SPI-1', str(output / f'startup-home{suffix}.png')], env=display)
+            backdrop = Path('/proc') / str(int((base / 'backdrop.pid').read_text()))
+            deadline = time.monotonic() + 3
+            while backdrop.exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Startup backdrop still running after home handoff')
+                time.sleep(.05)
             keyboard = assert_internal_keyboard(process)
             key_event(keyboard, 1, hold=.9)
             process.wait(timeout=8)
             if process.returncode != 0:
                 raise RuntimeError('Startup handoff did not preserve normal exit')
-            report(startup_handoff='passed', long_escape='passed')
+            report(startup_handoff='passed', theme=theme, backdrop_released=True, long_escape='passed')
         finally:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -226,6 +289,7 @@ def check_mode(mode, output):
                        'XDG_DATA_HOME': str(base / 'data'), 'XDG_CACHE_HOME': str(base / 'cache'),
                        'LC_ALL': 'C.UTF-8', 'LANGUAGE': 'en'}
         command = ['/usr/bin/kimi-remote'] + (['--demo'] if mode == 'demo' else [])
+        log = base / 'cache/kimi-remote/device.log'
         process = subprocess.Popen(command, env=environment, start_new_session=True,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -241,11 +305,11 @@ def check_mode(mode, output):
             # Wait for actual native UI pixels, not merely a compositor socket.
             deadline = time.monotonic() + 35
             while time.monotonic() < deadline and process.poll() is None:
-                if has_page_pixels(display, mode, home=True):
+                if startup_page_visible(display, mode, log):
                     break
                 time.sleep(1)
             else:
-                raise RuntimeError(f'{mode}: screen stayed blank for 35 seconds')
+                raise RuntimeError(f'{mode}: expected startup page was not painted within 35 seconds')
             time.sleep(2)
             if process.poll() is not None:
                 raise RuntimeError(f'{mode}: app exited during startup')
@@ -511,14 +575,156 @@ def check_mode(mode, output):
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
-            log = base / 'cache/kimi-remote/device.log'
             if log.exists():
                 shutil.copyfile(log, output / f'{mode}.log')
 
 
+def check_display_wait(output):
+    """Hold real DRM master, then release it and verify the same launch succeeds."""
+    from app_info import startup_image
+    from device_launcher import internal_drm_device
+    from display_startup import DRM_IOCTL_SET_MASTER
+    from panel_startup import framebuffer_node
+    image = startup_image('dark', 'en')
+    frame = logo_pixels(image)
+    with tempfile.TemporaryDirectory(prefix='kimi-display-wait-') as temporary:
+        base = Path(temporary)
+        config = base / 'config'
+        preferences = config / 'kimi-remote'
+        preferences.mkdir(parents=True, mode=0o700)
+        (preferences / 'preferences.json').write_text(json.dumps(dict(language='en', theme='dark')))
+        environment = {**os.environ, 'XDG_CONFIG_HOME': str(config),
+                       'XDG_DATA_HOME': str(base / 'data'), 'XDG_CACHE_HOME': str(base / 'cache'),
+                       'LC_ALL': 'C.UTF-8', 'LANGUAGE': 'en'}
+        holder = subprocess.Popen(['/usr/bin/python3', '-c', '''import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CLOEXEC)
+try:
+    fcntl.ioctl(fd, int(sys.argv[2]))
+    print('ready', flush=True)
+    sys.stdin.buffer.read(1)
+finally:
+    os.close(fd)
+''', str(internal_drm_device()), str(DRM_IOCTL_SET_MASTER)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  start_new_session=True)
+        process = None
+        log = base / 'cache/kimi-remote/device.log'
+        try:
+            readable, _, _ = select.select([holder.stdout], [], [], 10)
+            if not readable or holder.stdout.readline() != b'ready\n':
+                raise RuntimeError('Could not acquire DRM master for isolated contention test')
+            launched_at = time.monotonic()
+            process = subprocess.Popen(['/usr/bin/kimi-remote', '--from-launcher', '--demo'], env=environment,
+                                       start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 10
+            while not log.exists() or 'stage=display_wait ' not in log.read_text():
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError('App did not wait for the occupied display')
+                time.sleep(.1)
+            if 'stage=compositor_start ' in log.read_text() or 'stage=client_start ' in log.read_text():
+                raise RuntimeError('App started its compositor/client before display release')
+            panel_seconds = None
+            if 'stage=panel_frame_written ' in log.read_text():
+                panel, _ = framebuffer_node(internal_drm_device())
+                expected = image.with_suffix('.rgb565').read_bytes()
+                with panel.open('rb', buffering=0) as fb:
+                    if fb.read(len(expected)) != expected:
+                        raise RuntimeError('Framebuffer did not retain the synthetic loading frame')
+                panel_seconds = round(time.monotonic() - launched_at, 3)
+                deadline = launched_at + 20
+                while not all('stage=' + stage + ' ' in log.read_text() for stage in ('preload_ready', 'seat_wait')):
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError('Client and compositor did not finish preparing before display release')
+                    time.sleep(.05)
+                if any('stage=' + stage + ' ' in log.read_text() for stage in
+                       ('seat_released', 'seat_open', 'compositor_start', 'client_start', 'gtk_ready', 'auth_load')):
+                    raise RuntimeError('Display or account work started while DRM was held')
+                hosts = []
+                for path in Path('/proc').glob('[0-9]*'):
+                    try:
+                        if os.getpgid(int(path.name)) == process.pid and (path / 'comm').read_text().strip() == 'labwc':
+                            hosts.append(path)
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        continue
+                if len(hosts) != 1:
+                    raise RuntimeError('Expected one prepared compositor at the seat gate')
+                for fd in (hosts[0] / 'fd').iterdir():
+                    try:
+                        target = os.readlink(fd)
+                    except FileNotFoundError:
+                        continue
+                    if target.startswith(('/dev/dri/card', '/dev/input/', '/dev/fb')):
+                        raise RuntimeError('Prepared compositor opened a physical device while DRM was held')
+            released_at = time.monotonic()
+            holder.stdin.write(b'1')
+            holder.stdin.flush()
+            holder.wait(timeout=5)
+            display = None
+            logo_seconds = None
+            deadline = time.monotonic() + 35
+            while process.poll() is None and time.monotonic() < deadline:
+                display = app_environment(process, config)
+                if display and logo_seconds is None:
+                    screenshot = subprocess.run(['grim', '-o', 'SPI-1', '-t', 'ppm', '-'], env=display,
+                                                capture_output=True, timeout=10)
+                    pixels = screenshot.stdout.split(b'\n', 3)[-1]
+                    if screenshot.returncode == 0 and pixels == frame:
+                        logo_seconds = round(time.monotonic() - released_at, 3)
+                if display and startup_page_visible(display, 'demo', log):
+                    break
+                time.sleep(.2)
+            else:
+                raise RuntimeError('Display release did not lead to a painted home page')
+            ready_seconds = round(time.monotonic() - released_at, 3)
+            if log.read_text().count('stage=client_start ') != 1:
+                raise RuntimeError('Expected exactly one client handoff')
+            if panel_seconds is not None and any(log.read_text().count('stage=' + stage + ' ') != 1
+                                                 for stage in ('seat_released', 'seat_open')):
+                raise RuntimeError('Expected exactly one compositor seat handoff')
+            deadline = time.monotonic() + 3
+            while 'swaybg' in memory_snapshot(process)['processes']:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Client kept the backdrop after painting its home page')
+                time.sleep(.05)
+            run(['grim', '-c', '-o', 'SPI-1', str(output / 'startup-contention-home.png')], env=display)
+            keyboard = assert_internal_keyboard(process)
+            key_event(keyboard, 1)
+            time.sleep(.85)
+            if process.poll() is not None:
+                raise RuntimeError('Short ESC exited the recovered client')
+            key_event(keyboard, 1, hold=.9)
+            if process.wait(timeout=8) != 0:
+                raise RuntimeError('Recovered client did not exit normally')
+            report(display_contention='passed', launch_to_fb_readback_seconds=panel_seconds,
+                   preloaded_while_drm_held=panel_seconds is not None, single_client=True, backdrop_released=True,
+                   release_to_logo_observed_seconds=logo_seconds,
+                   release_to_home_seconds=ready_seconds,
+                   physical_keyboard_path='passed', short_and_long_escape='passed')
+        finally:
+            for child in (process, holder):
+                if child is None:
+                    continue
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+            holder.stdin.close()
+            holder.stdout.close()
+            if log.exists():
+                shutil.copyfile(log, output / 'startup-contention.log')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--startup-only', action='store_true', help='Only startup, DRM contention and exit checks')
+    args = parser.parse_args()
     os.umask(0o077)
-    for command in ('grim', 'wlr-randr', 'kimi-remote'):
+    for command in ('grim', 'wlr-randr', 'swaybg', 'kimi-remote'):
         if not shutil.which(command):
             raise RuntimeError(f'Missing test command: {command}')
     output = Path.home() / '.cache/kimi-remote-deploy/verification'
@@ -527,8 +733,11 @@ def main():
     try:
         if active:
             run(['systemctl', '--user', 'stop', 'APPLaunch.service'])
-        check_startup(output)
-        check_mode('demo', output)
+        for theme in ('dark', 'light'):
+            check_startup(output, theme)
+        check_display_wait(output)
+        if not args.startup_only:
+            check_mode('demo', output)
     finally:
         if active:
             run(['systemctl', '--user', 'start', 'APPLaunch.service'])

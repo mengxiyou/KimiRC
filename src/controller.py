@@ -13,6 +13,7 @@ from directories import home_choices, absolute_directory, parent_directory
 from folding import entry
 from session_options import SessionOptions, options_data
 from timeline import Timeline, SCREEN_ITEMS
+from startup_trace import mark
 
 
 class Mailbox:
@@ -229,11 +230,14 @@ class Controller:
             else:
                 try:
                     if await self.client.start():
+                        mark("devices_request")
                         self.last_devices = await self.client.devices()
+                        mark("devices_received")
                         self.emit("devices", items=self.last_devices)
                     else:
                         self.emit("signed_out", reason="missing_auth")
                 except (APIError, ValueError) as error:
+                    mark("network_failed")
                     if isinstance(error, APIError) and error.auth_invalid:
                         self.auth_invalidated = True
                         try:
@@ -244,6 +248,7 @@ class Controller:
                     else:
                         self.error("start", error)
                 except Exception as error:
+                    mark("network_failed")
                     self.error("start", error)
             while True:
                 action, data = await self.commands.get()

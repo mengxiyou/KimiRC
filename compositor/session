@@ -1,0 +1,18 @@
+#!/bin/sh
+# labwc supplies the private Wayland display to this script.
+image=$1
+shift
+/usr/bin/swaybg -m fit -i "$image" &
+KIMI_REMOTE_BACKDROP_PID=$!
+if [ -n "${KIMI_REMOTE_HANDOFF:-}" ]; then
+    # Commit this display before waking the prepared client. Its pipe closes
+    # on page handoff or exit, so only this shell ever signals its own swaybg.
+    printf '%s\n' "$WAYLAND_DISPLAY" > "$KIMI_REMOTE_HANDOFF/offered" || exit 1
+    printf '%s\n' "$WAYLAND_DISPLAY" > "$KIMI_REMOTE_HANDOFF/display" || exit 1
+    IFS= read -r _ < "$KIMI_REMOTE_HANDOFF/backdrop" || :
+    kill "$KIMI_REMOTE_BACKDROP_PID" 2>/dev/null || :
+    wait "$KIMI_REMOTE_BACKDROP_PID" 2>/dev/null || :
+    exit 0
+fi
+export KIMI_REMOTE_BACKDROP_PID
+exec "$@"

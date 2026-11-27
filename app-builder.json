@@ -2,7 +2,7 @@
   "app_name": "KimiRC",
   "package_name": "kimi-remote",
   "bin_name": "kimi-remote",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Native client for official Kimi Code Remote Control",
   "store": {
     "summary": "A native Kimi Code Remote Control client with keyboard and Chinese input.",

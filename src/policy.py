@@ -1,12 +1,12 @@
 """Official verification-link policy and private native paths."""
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
 
 APP_ID = "kimi-remote"
 
 
 def verification_url(value):
+    from urllib.parse import urlsplit
     try:
         url = urlsplit(value)
         port = url.port

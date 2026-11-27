@@ -34,9 +34,9 @@ class DeviceDisplayTest(unittest.TestCase):
         self.assertEqual(source["XCURSOR_THEME"], "Adwaita")
         self.assertTrue(environment["LD_PRELOAD"].endswith("lib/libkimi-seat.so"))
         with patch.object(module.Path, "exists", return_value=True), patch.object(module.os, "access", return_value=True):
-            with patch.object(module.subprocess, "check_output", return_value="ID_INPUT=1\nID_SEAT=seat1\n"):
+            with patch("subprocess.check_output", return_value="ID_INPUT=1\nID_SEAT=seat1\n"):
                 self.assertEqual(module.internal_input_seat(), "seat1")
-            with patch.object(module.subprocess, "check_output", return_value="ID_INPUT=1\n"):
+            with patch("subprocess.check_output", return_value="ID_INPUT=1\n"):
                 self.assertEqual(module.internal_input_seat(), "seat0")
 
 

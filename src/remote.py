@@ -1,6 +1,7 @@
 """Official OAuth + public relay transport. No browser or model API key."""
 from i18n import t
 from app_info import VERSION
+from startup_trace import mark
 import asyncio
 import json
 import math
@@ -78,6 +79,7 @@ class RemoteClient:
             timeout=aiohttp.ClientTimeout(total=20, connect=10),
             trace_configs=[trace],
             headers={"User-Agent": f"Cardputer-Kimi-Remote/{VERSION}", "Accept": "application/json"})
+        mark("auth_load")
         self.token = self.store.load()
         if self.token:
             stored_id = self.token.get("client_id", "")
@@ -167,6 +169,7 @@ class RemoteClient:
             if not self.token:
                 raise APIError(t("请先登录 Kimi 账号"), 401)
             if self.token["expires_at"] <= time.time() + 60:
+                mark("oauth_refresh")
                 status, data = await self.auth_form("/api/oauth/token", {
                     "grant_type": "refresh_token", "refresh_token": self.token["refresh_token"]})
                 if status != 200:
@@ -178,6 +181,8 @@ class RemoteClient:
                 self.token = token_response(data)
                 self.token["client_id"] = self.client_id
                 self.store.save(self.token)
+                mark("oauth_refreshed")
+            mark("relay_exchange")
             status, data = await self.raw("POST", self.relay + "/auth/exchange", json={
                 "access_token": self.token["access_token"], "refresh_token": self.token["refresh_token"],
                 "expires_in": max(1, int(self.token["expires_at"] - time.time()))})
@@ -189,6 +194,7 @@ class RemoteClient:
                                auth_invalid=auth_invalid)
             if not self.http.cookie_jar.filter_cookies(self.relay):
                 raise APIError(t("官方远控未返回登录会话"))
+            mark("relay_exchanged")
 
     async def request(self, method, path, *, payload=None, envelope=True, auth_failure_is_global=True):
         status, data = await self.raw(

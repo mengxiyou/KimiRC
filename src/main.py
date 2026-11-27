@@ -14,10 +14,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 
 from controller import Controller
 from folding import FoldState
-from folded_view import FoldedView
 from timeline import Timeline, MORE
 from session_options import SessionOptions, FIELDS, field_label, permission_description
-from pinyin_input import PinyinEngine, MAX_PINYIN
 from preferences import (Preferences, LANGUAGES, THEMES, SEND_KEYS, INPUT_METHODS,
                          DISPLAY_MODES)
 from i18n import t, set_language
@@ -37,7 +35,7 @@ LEFT_NAV_KEYS = (Gdk.KEY_Left, Gdk.KEY_z, Gdk.KEY_Z)
 RIGHT_NAV_KEYS = (Gdk.KEY_Right, Gdk.KEY_c, Gdk.KEY_C)
 
 class ClientWindow(Gtk.Window):
-    def __init__(self, demo=False, fullscreen=False, controller=None):
+    def __init__(self, demo=False, fullscreen=False, controller=None, wait_for_page=False):
         super().__init__(title="KimiRC")
         self.set_default_size(320, 170)
         self.set_size_request(320, 170)
@@ -46,6 +44,7 @@ class ClientWindow(Gtk.Window):
             self.set_decorated(False)
             self.connect("realize", lambda widget: widget.get_window().set_cursor(Gdk.Cursor.new_for_display(widget.get_display(), Gdk.CursorType.BLANK_CURSOR)))
         self.demo = demo
+        self.waiting_for_first_page = wait_for_page
         self.preferences = Preferences()
         set_language(self.preferences.resolved_language)
         self.settings_return = "devices"
@@ -139,7 +138,8 @@ class ClientWindow(Gtk.Window):
         self.poll_timer = GLib.timeout_add(100, self.poll)
         if fullscreen:
             self.fullscreen()
-        self.show_all()
+        if not self.waiting_for_first_page:
+            self.show_all()
 
     def set_status(self, text, kind=None):
         if kind is None:
@@ -498,6 +498,7 @@ class ClientWindow(Gtk.Window):
         if not state.entries:
             self.reader = self.text_view(empty)
             return
+        from folded_view import FoldedView
         self.folded = FoldedView(state, on_action=self.more_history, on_interaction=self.manual_reading,
                                  on_lazy_load=self.lazy_load_entry)
         self.scroll = self.folded
@@ -839,6 +840,7 @@ class ClientWindow(Gtk.Window):
         self.ime_page_starts = [0]
         if self.chinese:
             try:
+                from pinyin_input import PinyinEngine
                 self.ime = PinyinEngine()
             except (OSError, RuntimeError):
                 self.chinese = False
@@ -992,6 +994,7 @@ class ClientWindow(Gtk.Window):
         return True
 
     def ime_key(self, key, ctrl, state):
+        from pinyin_input import PinyinEngine, MAX_PINYIN
         if key in (Gdk.KEY_Control_L, Gdk.KEY_Control_R, Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
                    Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Super_L, Gdk.KEY_Super_R,
                    Gdk.KEY_Caps_Lock, Gdk.KEY_ISO_Level3_Shift):
@@ -1561,6 +1564,9 @@ class ClientWindow(Gtk.Window):
                 # The next explicit refresh can rebuild the current page.
                 self.pending = None
                 self.set_status(t("界面事件已忽略，请按 5 刷新"), "error")
+        if self.waiting_for_first_page and self.page != "loading" and not self.destroyed:
+            self.waiting_for_first_page = False
+            self.show_all()
         return not self.destroyed
 
     def _process_event(self, event):

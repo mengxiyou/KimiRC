@@ -33,6 +33,7 @@ class DevicePackageTest(unittest.TestCase):
             depends = subprocess.check_output(["dpkg-deb", "-f", str(result), "Depends"], text=True)
             self.assertNotIn("webkit", depends.lower())
             self.assertIn("python3-aiohttp", depends)
+            self.assertIn("swaybg", depends.split(", "))
             archive_bytes = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(result)])
             with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
                 names = set()
@@ -58,16 +59,29 @@ class DevicePackageTest(unittest.TestCase):
                                  "usr/share/kimi-remote/src/session_options.py",
                                  "usr/share/kimi-remote/src/timeline.py",
                                  "usr/share/kimi-remote/src/startup.py",
+                                 "usr/share/kimi-remote/src/client_preload.py",
                                  "usr/share/kimi-remote/src/app_info.py",
                                  "usr/share/kimi-remote/src/device_launcher.py",
+                                 "usr/share/kimi-remote/src/display_startup.py",
+                                 "usr/share/kimi-remote/src/startup_trace.py",
                                  "usr/share/kimi-remote/compositor/autostart",
                                  "usr/share/kimi-remote/compositor/environment",
                                  "usr/share/kimi-remote/compositor/rc.xml",
+                                 "usr/share/kimi-remote/compositor/session",
                                  "usr/share/kimi-remote/xkb/keycodes/kimi",
                                  "usr/share/kimi-remote/xkb/rules/kimi",
                                  "usr/share/kimi-remote/xkb/symbols/kimi",
                                  "usr/share/APPLaunch/applications/kimi-remote.desktop",
                                  "usr/share/kimi-remote/desktop/kimi-remote.desktop"} <= names)
+                for theme in ("dark", "light"):
+                    for language in ("en", "zh"):
+                        base = f"usr/share/kimi-remote/assets/startup-{theme}-{language}"
+                        self.assertIn(base + ".png", names)
+                        raw = archive.extractfile("./" + base + ".rgb565").read()
+                        self.assertEqual(len(raw), 320 * 170 * 2)
+                        self.assertGreater(len(set(raw)), 8)
+                desktop = archive.extractfile("./usr/share/APPLaunch/applications/kimi-remote.desktop").read()
+                self.assertIn(b"Exec=/usr/bin/kimi-remote --from-launcher\n", desktop)
                 script = archive.extractfile("./usr/bin/kimi-remote").read().decode()
                 self.assertIn("/usr/share/kimi-remote/src/device_launcher.py", script)
                 self.assertNotIn("sudo", script)
