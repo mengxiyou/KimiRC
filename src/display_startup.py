@@ -142,7 +142,7 @@ def prepare_compositor(command, environment, output):
 
 def run_compositor(command, environment, device, runtime, logfile,
                    *, early_client=None, prepare_host=False, timeout=DISPLAY_TIMEOUT, client_timeout=CLIENT_START_TIMEOUT,
-                   probe=display_available):
+                   probe=display_available, release_panel=None):
     """Bound display retries and each pre-client handoff. Never replay a started client."""
     deadline = time.monotonic() + timeout
     stopped = None
@@ -225,16 +225,22 @@ def run_compositor(command, environment, device, runtime, logfile,
                         release.close()
                     client_deadline = time.monotonic() + client_timeout
                     while child.poll() is None and not stopped:
+                        started = marker.exists()
+                        if started and release_panel is not None:
+                            # The prepared client has accepted this host's display.
+                            # Clear the legacy scanout while Wayland owns the panel.
+                            release_panel()
+                            release_panel = None
                         if client and client.poll() is not None:
                             return client_exit()
-                        if marker.exists():
+                        if started:
                             wait(None)
                         else:
                             remaining = client_deadline - time.monotonic()
                             if remaining <= 0:
                                 mark("client_timeout")
                                 return 1
-                            wait(remaining)
+                            wait(min(POLL_INTERVAL, remaining) if release_panel is not None else remaining)
                 if stopped:
                     break
                 code = child.returncode

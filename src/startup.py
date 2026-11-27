@@ -45,7 +45,7 @@ def release_backdrop():
 
 
 class StartupWindow(Gtk.Window):
-    def __init__(self, demo=False, fullscreen=False, client_factory=create_client, backdrop=None):
+    def __init__(self, demo=False, fullscreen=False, client_factory=create_client, backdrop=None, panel_painted=False):
         super().__init__(title="KimiRC")
         self.client = None
         self.closed = False
@@ -54,6 +54,7 @@ class StartupWindow(Gtk.Window):
         self.options = dict(demo=demo, fullscreen=fullscreen, wait_for_page=True)
         self.client_factory = client_factory
         self.backdrop = backdrop
+        self.panel_painted = panel_painted
         self.set_name("kimi-startup")
         self.set_default_size(320, 170)
         self.set_resizable(False)
@@ -65,6 +66,8 @@ class StartupWindow(Gtk.Window):
         preferences = Preferences()
         set_language(preferences.resolved_language)
         bg, fg = ("#25282c", "#e8eaed") if preferences.theme == "dark" else ("#ffffff", "#202124")
+        if panel_painted:
+            bg, fg = "#000000", "#ffffff"
         self.css = Gtk.CssProvider()
         self.css.load_from_data((
             "#kimi-startup { background: %s; }"
@@ -72,7 +75,8 @@ class StartupWindow(Gtk.Window):
         ).encode())
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.overlay = Gtk.Overlay()
-        self.overlay.add(Gtk.Image.new_from_file(str(startup_image(preferences.theme, preferences.resolved_language))))
+        if not panel_painted:
+            self.overlay.add(Gtk.Image.new_from_file(str(startup_image(preferences.theme, preferences.resolved_language))))
         self.add(self.overlay)
         self.connect_after("draw", self.first_draw)
         self.connect("key-press-event", self.key_press)
@@ -86,9 +90,13 @@ class StartupWindow(Gtk.Window):
     def first_draw(self, *_):
         if not self.started:
             self.started = True
-            mark("loading_painted")
-            # Allow the initial frame to reach the compositor before imports.
-            self.start_timer = GLib.timeout_add(40, self.start_client)
+            if self.panel_painted:
+                mark("handoff_painted")
+                self.start_timer = GLib.idle_add(self.start_client)
+            else:
+                mark("loading_painted")
+                # Allow the initial logo to reach the compositor before imports.
+                self.start_timer = GLib.timeout_add(40, self.start_client)
         return False
 
     def start_client(self):

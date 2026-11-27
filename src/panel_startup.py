@@ -15,7 +15,7 @@ def framebuffer_node(card, sysfs=Path("/sys/class")):
     return None
 
 
-def paint_launcher_frame(card, image):
+def paint_launcher_frame(card, image, *, clear=False):
     # Only write the existing scanout format of the same internal SPI device.
     # Drivers without this fbdev interface use the ordinary Wayland splash.
     try:
@@ -35,7 +35,21 @@ def paint_launcher_frame(card, image):
                     or geometry[8:17] != (11, 5, 0, 5, 6, 0, 0, 5, 0)):
                 return False
             pixels = image.with_suffix(".rgb565").read_bytes()
-            return len(pixels) == 320 * 170 * 2 and os.pwrite(fd, pixels, 0) == len(pixels)
+            if len(pixels) != 320 * 170 * 2:
+                return False
+            if clear:
+                # DRM can restore the fbdev scanout when the compositor exits.
+                # Leave a newer frame from the Launcher or another owner alone.
+                if os.pread(fd, len(pixels), 0) != pixels:
+                    return False
+                pixels = bytes(len(pixels))
+            offset = 0
+            while offset < len(pixels):
+                written = os.pwrite(fd, pixels[offset:], offset)
+                if not written:
+                    return False
+                offset += written
+            return True
         finally:
             os.close(fd)
     except (OSError, ValueError):

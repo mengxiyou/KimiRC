@@ -55,6 +55,13 @@ class PanelStartupTest(unittest.TestCase):
                 self.assertTrue(panel_startup.paint_launcher_frame(node, image))
                 self.assertEqual(write.call_args.args[1:], (raw.read_bytes(), 0))
                 write.reset_mock()
+                with patch.object(panel_startup.os, "pread", return_value=b"another frame"):
+                    self.assertFalse(panel_startup.paint_launcher_frame(node, image, clear=True))
+                write.assert_not_called()
+                with patch.object(panel_startup.os, "pread", return_value=raw.read_bytes()):
+                    self.assertTrue(panel_startup.paint_launcher_frame(node, image, clear=True))
+                self.assertEqual(write.call_args.args[1:], (bytes(320 * 170 * 2), 0))
+                write.reset_mock()
                 fmt[8] = 0
                 self.assertFalse(panel_startup.paint_launcher_frame(node, image))
                 fmt[8], fmt[4] = 11, 4

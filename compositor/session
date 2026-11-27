@@ -2,7 +2,12 @@
 # labwc supplies the private Wayland display to this script.
 image=$1
 shift
-/usr/bin/swaybg -m fit -i "$image" &
+if [ -n "${KIMI_REMOTE_HANDOFF:-}" ]; then
+    # The Launcher framebuffer has already shown the logo.
+    /usr/bin/swaybg -c '#000000' &
+else
+    /usr/bin/swaybg -m fit -i "$image" &
+fi
 KIMI_REMOTE_BACKDROP_PID=$!
 if [ -n "${KIMI_REMOTE_HANDOFF:-}" ]; then
     # Commit this display before waking the prepared client. Its pipe closes

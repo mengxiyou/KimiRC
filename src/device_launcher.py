@@ -106,13 +106,14 @@ def main():
     if desktop:
         os.environ.pop("KIMI_REMOTE_ENTRY_UPTIME", None)
         os.execv(python, command)
+    from contextlib import ExitStack
     os.umask(0o077)
     try:
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
         if not runtime.is_absolute() or not runtime.is_dir() or runtime.stat().st_uid != os.getuid():
             raise RuntimeError("缺少有效的用户图形运行目录")
         # The supervisor owns the lock through waiting, retries and cleanup.
-        with (runtime / "kimi-remote.lock").open("a+b") as lock:
+        with (runtime / "kimi-remote.lock").open("a+b") as lock, ExitStack() as panel:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -131,6 +132,7 @@ def main():
             image = startup_image(prefs.theme, prefs.resolved_language)
             painted = from_launcher and paint_launcher_frame(device, image)
             if painted:
+                panel.callback(paint_launcher_frame, device, image, clear=True)
                 mark("panel_frame_written")
             import threading
             import shutil
@@ -153,7 +155,8 @@ def main():
             session = session_command([] if painted else command, image)
             return run_compositor(
                 [compositor, "-C", str(ROOT / "compositor"), "-s" if painted else "-S", session],
-                environment, device, runtime, logfile, early_client=early_client, prepare_host=painted)
+                environment, device, runtime, logfile, early_client=early_client, prepare_host=painted,
+                release_panel=panel.close if painted else None)
     except (OSError, RuntimeError) as error:
         print(f"Kimi Remote: {error}", file=sys.stderr)
         return 1

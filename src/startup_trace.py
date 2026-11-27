@@ -7,7 +7,7 @@ import time
 STAGES = frozenset((
     "exec_entry", "python_entry", "launch", "display_wait", "display_ready", "display_timeout", "host_exec",
     "compositor_start", "compositor_retry", "compositor_exit",
-    "client_start", "gtk_ready", "loading_painted", "client_import",
+    "client_start", "gtk_ready", "loading_painted", "handoff_painted", "client_import",
     "client_created", "client_failed", "client_timeout", "devices_painted",
     "panel_frame_written", "backend_import_start", "backend_import_ready",
     "preload_start", "preload_ready", "preload_failed",

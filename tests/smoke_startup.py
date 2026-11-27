@@ -84,6 +84,22 @@ try:
     finally:
         signed_out.close()
 
+    from preferences import Preferences
+    for theme in ("light", "dark"):
+        Preferences().save("en", theme)
+        captures = []
+        def after_panel(**options):
+            pix = Gdk.pixbuf_get_from_window(transition.get_window(), 0, 0, 320, 170)
+            captures.append(pix.get_pixels())
+            pix.savev(str(output / f"native-panel-handoff-{theme}.png"), "png", [], [])
+            return create_client(**options)
+        transition = StartupWindow(demo=True, client_factory=after_panel, panel_painted=True)
+        try:
+            check_handoff(transition, "devices")
+            assert captures == [bytes(320 * 170 * 3)], "GTK replayed the framebuffer logo"
+        finally:
+            transition.close()
+
     from controller import Controller
     from main import ClientWindow
 
@@ -105,16 +121,18 @@ try:
     # Startup failures must remain visible and allow the usual long-ESC exit.
     def failing_factory(**options):
         raise RuntimeError("synthetic private detail must not appear")
-    failed = StartupWindow(client_factory=failing_factory)
+    failed = StartupWindow(client_factory=failing_factory, panel_painted=True)
     pump(.3)
     assert failed.label.get_text().startswith("Startup failed")
     assert "private" not in failed.label.get_text()
+    rendered = Gdk.pixbuf_get_from_window(failed.get_window(), 0, 0, 320, 170)
+    assert any(rendered.get_pixels()), "Startup errors must remain visible against black"
     subprocess.run(["xdotool", "search", "--name", "KimiRC", "windowfocus"], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["xdotool", "keydown", "Escape"], check=True)
     pump(.85)
     subprocess.run(["xdotool", "keyup", "Escape"], check=True)
     assert failed.closed
-    print("PASS: Loading before imports, distinct painted devices/login/error pages, cleanup, startup failure and long ESC")
+    print("PASS: Initial logo, black panel handoff in both themes, devices/login/error pages, visible failure and long ESC")
 finally:
     splash.close()
     for window in Gtk.Window.list_toplevels():

@@ -661,15 +661,22 @@ finally:
             holder.wait(timeout=5)
             display = None
             logo_seconds = None
+            black_seconds = None
+            black_frame = bytes(len(frame))
             deadline = time.monotonic() + 35
             while process.poll() is None and time.monotonic() < deadline:
                 display = app_environment(process, config)
-                if display and logo_seconds is None:
+                if display:
                     screenshot = subprocess.run(['grim', '-o', 'SPI-1', '-t', 'ppm', '-'], env=display,
                                                 capture_output=True, timeout=10)
                     pixels = screenshot.stdout.split(b'\n', 3)[-1]
                     if screenshot.returncode == 0 and pixels == frame:
-                        logo_seconds = round(time.monotonic() - released_at, 3)
+                        if panel_seconds is not None:
+                            raise RuntimeError('Wayland replayed the Launcher framebuffer logo')
+                        if logo_seconds is None:
+                            logo_seconds = round(time.monotonic() - released_at, 3)
+                    if screenshot.returncode == 0 and pixels == black_frame and black_seconds is None:
+                        black_seconds = round(time.monotonic() - released_at, 3)
                 if display and startup_page_visible(display, 'demo', log):
                     break
                 time.sleep(.2)
@@ -681,6 +688,10 @@ finally:
             if panel_seconds is not None and any(log.read_text().count('stage=' + stage + ' ') != 1
                                                  for stage in ('seat_released', 'seat_open')):
                 raise RuntimeError('Expected exactly one compositor seat handoff')
+            if panel_seconds is not None:
+                with panel.open('rb', buffering=0) as fb:
+                    if fb.read(len(expected)) != bytes(len(expected)):
+                        raise RuntimeError('Exit would restore a non-black framebuffer')
             deadline = time.monotonic() + 3
             while 'swaybg' in memory_snapshot(process)['processes']:
                 if time.monotonic() >= deadline:
@@ -695,9 +706,14 @@ finally:
             key_event(keyboard, 1, hold=.9)
             if process.wait(timeout=8) != 0:
                 raise RuntimeError('Recovered client did not exit normally')
+            if panel_seconds is not None:
+                with panel.open('rb', buffering=0) as fb:
+                    if fb.read(len(expected)) != bytes(len(expected)):
+                        raise RuntimeError('Framebuffer was not black after long ESC')
             report(display_contention='passed', launch_to_fb_readback_seconds=panel_seconds,
                    preloaded_while_drm_held=panel_seconds is not None, single_client=True, backdrop_released=True,
                    release_to_logo_observed_seconds=logo_seconds,
+                   release_to_black_observed_seconds=black_seconds, exit_fb_black=panel_seconds is not None,
                    release_to_home_seconds=ready_seconds,
                    physical_keyboard_path='passed', short_and_long_escape='passed')
         finally:

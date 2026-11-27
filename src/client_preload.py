@@ -75,7 +75,7 @@ def main():
             raise RuntimeError("Client initialization failed")
 
         factory = failed_factory if failed else partial(create_client, controller=controller)
-        run_window(options, client_factory=factory, backdrop=backdrop)
+        run_window(options, client_factory=factory, backdrop=backdrop, panel_painted=True)
 
 
 if __name__ == "__main__":

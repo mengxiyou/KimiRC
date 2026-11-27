@@ -108,11 +108,11 @@ sys.exit(0)
 ''')
 
     def launch(self, probe=lambda _: True, timeout=2, mode="race", client_timeout=2, early_client=None,
-               prepare_host=False):
+               prepare_host=False, release_panel=None):
         return display.run_compositor(
             [sys.executable, str(self.fake)], {**self.env, "PROBE_MODE": mode, "XDG_RUNTIME_DIR": str(self.root)},
             "/synthetic/card", self.root, self.log, timeout=timeout, client_timeout=client_timeout,
-            probe=probe, early_client=early_client, prepare_host=prepare_host)
+            probe=probe, early_client=early_client, prepare_host=prepare_host, release_panel=release_panel)
 
     def test_host_preparation_waits_before_opening_seat_and_allocator_retry_reuses_client(self):
         def ready(_):
@@ -169,6 +169,25 @@ while not (root / 'released').exists():
         self.assertTrue((self.root / 'business').exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(int((self.root / 'prepared').read_text()), 0)
+
+    def test_panel_is_cleared_while_the_accepted_display_is_still_running(self):
+        panel_cleared = self.root / 'panel-cleared'
+        client = self.prepared_client()
+        client[-1] += """
+deadline = time.monotonic() + 3
+while not (root / 'panel-cleared').exists():
+    if time.monotonic() >= deadline:
+        raise RuntimeError('Panel was not cleared before exit')
+    time.sleep(.01)
+"""
+        def clear():
+            self.assertTrue(list(self.root.glob('kimi-remote-start-*/client-started')))
+            host = json.loads((self.root / 'child.json').read_text())['pid']
+            os.kill(host, 0)
+            with panel_cleared.open('x'):
+                pass
+        self.assertEqual(self.launch(early_client=client, release_panel=clear), 0)
+        self.assertTrue(panel_cleared.exists())
 
     def test_offered_display_is_never_replayed_and_unattached_client_is_reaped(self):
         self.assertEqual(self.launch(lambda _: (self.root / 'prepared').exists(), mode="offered",
