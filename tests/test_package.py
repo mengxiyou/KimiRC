@@ -34,6 +34,10 @@ class DevicePackageTest(unittest.TestCase):
             self.assertNotIn("webkit", depends.lower())
             self.assertIn("python3-aiohttp", depends)
             self.assertIn("swaybg", depends.split(", "))
+            self.assertIn("alsa-utils", depends.split(", "))
+            self.assertIn("libpulse0", depends.split(", "))
+            self.assertIn("python3-cryptography", depends.split(", "))
+            self.assertIs(manifest["store"]["permissions"]["microphone"], True)
             archive_bytes = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(result)])
             with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
                 names = set()
@@ -57,6 +61,11 @@ class DevicePackageTest(unittest.TestCase):
                                  "usr/share/kimi-remote/src/i18n.py", "usr/share/kimi-remote/src/en.json",
                                  "usr/share/kimi-remote/src/folding.py", "usr/share/kimi-remote/src/folded_view.py",
                                  "usr/share/kimi-remote/src/session_options.py",
+                                 "usr/share/kimi-remote/src/deepseek_voice.py",
+                                 "usr/share/kimi-remote/src/phone_pairing.py",
+                                 "usr/share/kimi-remote/src/voice_audio.py",
+                                 "usr/share/kimi-remote/src/pulse_pcm.py",
+                                 "usr/share/kimi-remote/src/voice_ui.py",
                                  "usr/share/kimi-remote/src/timeline.py",
                                  "usr/share/kimi-remote/src/startup.py",
                                  "usr/share/kimi-remote/src/client_preload.py",

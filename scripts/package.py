@@ -125,7 +125,7 @@ Maintainer: {maintainer}
 Section: utils
 Priority: optional
 Installed-Size: {installed_size}
-Depends: python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-aiohttp, python3-qrcode, fonts-noto-cjk, libpinyin15 (>= 2.8), labwc, swaybg, udev, libc6 (>= 2.34)
+Depends: python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-aiohttp, python3-qrcode, python3-cryptography, libpulse0, alsa-utils, fonts-noto-cjk, libpinyin15 (>= 2.8), labwc, swaybg, udev, libc6 (>= 2.34)
 Description: Compact Kimi Remote Control client for CardputerZero
  Native GTK UI with official OAuth and Remote Control REST/WebSocket.
  Uses a per-app compositor on the internal screen and keeps user data

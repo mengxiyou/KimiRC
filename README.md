@@ -4,7 +4,7 @@
 
 作者：梦西游啊游 / mengxiyou · gzp16@163.com · [GitHub](https://github.com/mengxiyou/KimiRC)
 
-这是独立开发的客户端，并非 Moonshot 官方应用。本源码版本为 **1.0.2**。已公开的安装包见 [Releases](https://github.com/mengxiyou/KimiRC/releases)。
+这是独立开发的客户端，并非 Moonshot 官方应用。本源码版本为 **1.0.3**。已公开的安装包见 [Releases](https://github.com/mengxiyou/KimiRC/releases)。
 
 ## 功能
 
@@ -14,18 +14,21 @@
 - 中英文界面、白色/深灰主题、本地拼音候选分页；可切换 Enter / Ctrl+Enter 发送。
 - 从 Launcher 打开时，支持的内屏显示一次 KimiRC 标志和当前语言的加载提示。应用在等待内屏时加载界面依赖和显示宿主，交接时使用黑色背景，首页就绪后显示设备列表或登录提示。应用隐藏鼠标，支持键盘导航，短 ESC 返回，长 ESC 退出并交还启动器。
 
-需联网、同一 Kimi 账号，以及持续运行 `kimi rc` 的电脑。附件、音频和复杂交互提问暂不支持，请在电脑端处理。接口并非稳定的第三方 SDK，兼容依据和限制见 [协议说明](docs/PROTOCOL.md)。
+需联网、同一 Kimi 账号，以及持续运行 `kimi rc` 的电脑。附件和复杂交互提问请在电脑端处理。兼容依据和限制见 [协议说明](docs/PROTOCOL.md)。
+
+使用语音时，在「7 设置 → DeepSeek 语音」用手机扫码创建或复制自己的 API Key，再按 Enter 显示第二个码，用同一 Wi-Fi 下的手机扫码粘贴并绑定。会话里按 **0** 朗读选中的消息，再按一次停止。输入消息时**按住空格**开始录音，**松开**后将识别文字插入草稿，可编辑后再发送。消息和目录输入页用 **Ctrl+空格** 切换中英文。[语音使用说明](docs/USER_GUIDE.md#deepseek-朗读和听写)
 
 ![会话界面](release/screenshots/thread.png)
 ![中文输入](release/screenshots/pinyin.png)
+![按住空格听写](release/screenshots/dictation.png)
 ![会话配置](release/screenshots/configuration.png)
 
 ## 安装与使用
 
-取得或从源码构建 1.0.2 的 ARM64 包后，在设备上执行以下命令。
+取得或从源码构建 1.0.3 的 ARM64 包后，在设备上执行以下命令。
 
 ```bash
-sudo apt install ./kimi-remote_1.0.2-1_arm64.deb
+sudo apt install ./kimi-remote_1.0.3-1_arm64.deb
 ```
 
 电脑端启动 `kimi rc`，再从 Cardputer 启动器打开 KimiRC，首次按 6 登录并用手机完成授权。后续启动自动恢复登录。首页 `7 设置 → 关于` 显示版本和联系信息。

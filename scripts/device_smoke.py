@@ -368,7 +368,9 @@ def check_mode(mode, output):
                 key_event(keyboard, 108)  # Default input method
                 key_event(keyboard, 108)  # Display mode
                 key_event(keyboard, key_right)  # compact -> detailed
-                key_event(keyboard, 108)  # About
+                key_event(keyboard, 108)  # DeepSeek
+                key_event(keyboard, 108)  # Sign out
+                key_event(keyboard, 108)  # About is last
                 key_event(keyboard, 28)
                 time.sleep(.4)
                 capture('demo-about-en-light')
@@ -410,7 +412,10 @@ def check_mode(mode, output):
                 key_event(keyboard, 108)  # Display mode
                 key_event(keyboard, key_left)  # detailed -> compact
                 key_event(keyboard, key_right)  # compact -> detailed
-                key_event(keyboard, 108)  # About
+                key_event(keyboard, 108)  # DeepSeek
+                key_event(keyboard, 108)  # Sign out
+                key_event(keyboard, 108)  # About is last
+                capture('demo-settings-last-zh-dark')
                 key_event(keyboard, 28)  # Open About.
                 time.sleep(.4)
                 capture('demo-about-zh-dark')

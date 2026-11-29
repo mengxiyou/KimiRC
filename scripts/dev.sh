@@ -7,7 +7,7 @@ case "${1:-help}" in
     if [[ "$(id -u)" != 0 ]]; then sudo_cmd=(sudo); fi
     "${sudo_cmd[@]}" apt-get update
     "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3-gi python3-gi-cairo \
-      gir1.2-gtk-3.0 python3-aiohttp python3-qrcode fonts-noto-cjk libpinyin15 xvfb xdotool
+      gir1.2-gtk-3.0 python3-aiohttp python3-qrcode python3-cryptography libpulse0 alsa-utils pulseaudio fonts-noto-cjk libpinyin15 xvfb xdotool
     if [[ "$(uname -m)" == aarch64 ]]; then
       "${sudo_cmd[@]}" apt-get install -y --no-install-recommends gcc libc6-dev
     else

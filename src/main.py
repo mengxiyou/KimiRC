@@ -19,7 +19,8 @@ from session_options import SessionOptions, FIELDS, field_label, permission_desc
 from preferences import (Preferences, LANGUAGES, THEMES, SEND_KEYS, INPUT_METHODS,
                          DISPLAY_MODES)
 from i18n import t, set_language
-from appearance import MenuBar, theme_css, tone
+from appearance import MenuBar, theme_css, tone, qr_widget
+from voice_ui import VoiceControls
 from app_info import VERSION, AUTHOR_NAMES, EMAIL, PROJECT_URL
 from text_safety import is_disallowed_control
 from cardputer_keyboard import symbol_for_hardware_keycode
@@ -33,6 +34,8 @@ IME_LEFT_TRIANGLE = "◀"
 IME_RIGHT_TRIANGLE = "▶"
 LEFT_NAV_KEYS = (Gdk.KEY_Left, Gdk.KEY_z, Gdk.KEY_Z)
 RIGHT_NAV_KEYS = (Gdk.KEY_Right, Gdk.KEY_c, Gdk.KEY_C)
+VOICE_SETTING, LOGOUT_SETTING, ABOUT_SETTING = range(5, 8)
+DICTATION_HOLD_MS = 400
 
 class ClientWindow(Gtk.Window):
     def __init__(self, demo=False, fullscreen=False, controller=None, wait_for_page=False):
@@ -50,6 +53,7 @@ class ClientWindow(Gtk.Window):
         self.settings_return = "devices"
         self.controller = controller or Controller(demo=demo)
         self.page = "loading"
+        self.voice = VoiceControls(self)
         self.device = self.session = None
         self.recovered_session = None
         self.pending_notice = None
@@ -80,6 +84,8 @@ class ClientWindow(Gtk.Window):
         self.ime_page = 0
         self.ime_page_starts = [0]
         self.ime_label = None
+        self.space_keycode = None
+        self.space_hold_timer = None
         self.live_folds = FoldState(follow_latest=True)
         self.history_revision = -1
         self.follow_live = True
@@ -161,7 +167,7 @@ class ClientWindow(Gtk.Window):
         display_mode = t("详细") if self.preferences.display_mode == "detailed" else t("精简")
         for name, value in ((t("语言"), language), (t("主题"), theme), (t("发送按键"), send_key),
                             (t("默认输入法"), input_method), (t("显示模式"), display_mode),
-                            (t("关于"), None), (t("退出登录"), None)):
+                            (t("DeepSeek 语音"), None), (t("退出登录"), None), (t("关于"), None)):
             row = Gtk.ListBoxRow()
             label = Gtk.Label(label=name + "  ·  " + value if value else name)
             label.set_xalign(0)
@@ -252,10 +258,13 @@ class ClientWindow(Gtk.Window):
     def open_setting_choice(self):
         row = self.listbox.get_selected_row() if self.listbox else None
         index = row.get_index() if row else 0
-        if index == 5:
+        if index == ABOUT_SETTING:
             self.show_about()
             return
-        if index == 6:
+        if index == VOICE_SETTING:
+            self.voice.show_setup()
+            return
+        if index == LOGOUT_SETTING:
             self.show_logout("settings")
             return
         choices = self.setting_choices(index)
@@ -303,6 +312,8 @@ class ClientWindow(Gtk.Window):
         self.body.show_all()
 
     def clear(self, page, title, footer):
+        self.cancel_space_timer()
+        self.voice.leaving(page)
         if self.page in ("compose", "new") and self.ime and self.ime.raw:
             try:
                 self.ime.update("")
@@ -315,7 +326,7 @@ class ClientWindow(Gtk.Window):
             self.history_view_pending = False
         self.page = page
         self.title.set_text(title)
-        self.footer.set_menu(footer)
+        self.footer.set_menu("thread_voice" if page == "thread" and self.voice.action == "speak" else footer)
         self.scroll = self.reader = self.editor = self.listbox = None
         self.folded = None
         self.ime_label = None
@@ -327,8 +338,7 @@ class ClientWindow(Gtk.Window):
         view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         view.set_editable(editable)
         if editable:
-            # The app owns Ctrl+Space/pinyin. Avoid a desktop IM consuming it
-            # before our key handler, independently of the UI/system locale.
+            # Use the app's pinyin handler for both editor languages.
             view.set_property("im-module", "gtk-im-context-simple")
         view.set_cursor_visible(editable)
         view.set_can_focus(editable)
@@ -401,30 +411,11 @@ class ClientWindow(Gtk.Window):
                        "logout", "logout", t("退出登录"))
 
     def show_auth(self, event):
-        import qrcode
         self.clear("auth", t("登录 Kimi"), "auth")
         if not self.demo:
             self.set_status(t("等待授权"))
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        qr = qrcode.QRCode(border=4, error_correction=qrcode.constants.ERROR_CORRECT_L)
-        qr.add_data(event["url"])
-        qr.make(fit=True)
-        matrix = qr.get_matrix()
-        area = Gtk.DrawingArea()
-        area.set_size_request(108, 108)
-        def draw(widget, cr):
-            size = min(widget.get_allocated_width(), widget.get_allocated_height())
-            scale = max(1, size // len(matrix))
-            offset = (size - len(matrix) * scale) // 2
-            cr.set_source_rgb(1, 1, 1)
-            cr.paint()
-            cr.set_source_rgb(0, 0, 0)
-            for y, line in enumerate(matrix):
-                for x, cell in enumerate(line):
-                    if cell:
-                        cr.rectangle(offset + x * scale, offset + y * scale, scale, scale)
-            cr.fill()
-        area.connect("draw", draw)
+        area = qr_widget(event["url"])
         row.pack_start(area, False, False, 0)
         hint = Gtk.Label(label=t("手机扫码登录\n\n授权码\n") + event["code"] + t("\n\n等待确认…"))
         hint.set_line_wrap(True)
@@ -849,6 +840,7 @@ class ClientWindow(Gtk.Window):
         text = (self.directory_data["path"] if self.directory_data else "") if create else self.drafts.get(self.draft_key(), "")
         self.editor = self.text_view(text, editable=True)
         self.editor.connect("key-press-event", self.on_key_press)
+        self.editor.connect("key-release-event", self.on_key_release)
         self.editor.get_buffer().connect("changed", self.limit_input)
         self.editor.grab_focus()
         self.editor.get_buffer().place_cursor(self.editor.get_buffer().get_end_iter())
@@ -948,7 +940,7 @@ class ClientWindow(Gtk.Window):
                 candidate_line = t("无候选，Enter 输入拼音")
             self.ime_label.set_text(self.ime.raw + "\n" + candidate_line)
             self.ime_label.show()
-            self.footer.set_menu("pinyin")
+            self.footer.set_menu("pinyin_voice" if self.page == "compose" else "pinyin")
         else:
             self.ime_label.hide()
             self.footer.set_menu("new" if self.page == "new" else self.compose_menu())
@@ -993,26 +985,61 @@ class ClientWindow(Gtk.Window):
         self.reset_ime_pages()
         return True
 
+    def toggle_input_method(self):
+        if self.ime and self.ime.raw:
+            self.commit_ime(literal=True)
+        if not self.chinese and not self.ime:
+            from pinyin_input import PinyinEngine
+            try:
+                self.ime = PinyinEngine()
+            except (OSError, RuntimeError):
+                self.disable_ime()
+                return
+        self.ime_error = False
+        self.chinese = not self.chinese
+        self.update_ime_label()
+
+    def cancel_space_timer(self):
+        if self.space_hold_timer is not None:
+            GLib.source_remove(self.space_hold_timer)
+            self.space_hold_timer = None
+
+    def tap_editor_space(self):
+        self.cancel_space_timer()
+        if not self.ime_key(Gdk.KEY_space, False, 0):
+            self.insert_editor_text(" ")
+
+    def start_dictation(self):
+        self.space_hold_timer = None
+        self.voice.begin("record")
+        return False
+
+    def editor_key_press(self, event):
+        if self.space_hold_timer is not None:
+            self.tap_editor_space()  # Keep overlapping keystrokes in order.
+        if event.keyval != Gdk.KEY_space:
+            return False
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        switch_ime = modifiers == Gdk.ModifierType.CONTROL_MASK
+        if not switch_ime and (modifiers or self.page != "compose"):
+            return False
+        if self.space_keycode is not None:
+            return True
+        self.space_keycode = event.hardware_keycode
+        if self.voice.action:
+            return True
+        if switch_ime:
+            self.toggle_input_method()
+        else:
+            self.space_hold_timer = GLib.timeout_add(DICTATION_HOLD_MS, self.start_dictation)
+        return True
+
     def ime_key(self, key, ctrl, state):
-        from pinyin_input import PinyinEngine, MAX_PINYIN
+        from pinyin_input import MAX_PINYIN
         if key in (Gdk.KEY_Control_L, Gdk.KEY_Control_R, Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
                    Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Super_L, Gdk.KEY_Super_R,
                    Gdk.KEY_Caps_Lock, Gdk.KEY_ISO_Level3_Shift):
             return False
-        if ctrl and key == Gdk.KEY_space:
-            if self.ime and self.ime.raw:
-                self.commit_ime(literal=True)
-            if not self.chinese:
-                try:
-                    self.ime = self.ime or PinyinEngine()
-                except (OSError, RuntimeError):
-                    self.ime_error = True
-                    self.set_status(t("拼音不可用，请更新安装包"))
-                    return True
-            self.ime_error = False
-            self.chinese = not self.chinese
-            self.update_ime_label()
-            return True
         if not self.chinese or not self.ime:
             return False
         raw = self.ime.raw
@@ -1190,6 +1217,7 @@ class ClientWindow(Gtk.Window):
             self.browse_directory(self.directory_rows[index]["path"])
 
     def open_session(self, session, created=False):
+        self.voice.cancel(restore=False)
         self.session = session
         self.history_view_pending = False
         self.lazy_entries_pending.clear()
@@ -1226,10 +1254,20 @@ class ClientWindow(Gtk.Window):
             self.command("open", session_id=self.session["id"], display_mode=self.current_display_mode())
 
     def back(self):
+        if self.voice.action == "pair":
+            self.voice.show_setup()
+            return
+        if self.voice.action:
+            self.voice.cancel()
+            return
         if self.pending:
             return
-        if self.page == "about":
-            self.show_settings(5)
+        if self.page == "deepseek":
+            self.show_settings(VOICE_SETTING)
+        elif self.page == "deepseek_remove":
+            self.voice.show_setup()
+        elif self.page == "about":
+            self.show_settings(ABOUT_SETTING)
         elif self.page == "setting_choice":
             self.show_settings(self.setting_index)
         elif self.page == "account":
@@ -1273,7 +1311,7 @@ class ClientWindow(Gtk.Window):
                 self.show_login()
         elif self.page == "logout":
             if self.logout_return == "settings":
-                self.show_settings(6)
+                self.show_settings(LOGOUT_SETTING)
             elif self.account_info:
                 self.show_account()
             else:
@@ -1288,11 +1326,21 @@ class ClientWindow(Gtk.Window):
     def on_key_press(self, _, event):
         key = event.keyval
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        if event.hardware_keycode == self.space_keycode:
+            return True  # Releasing Ctrl first must not turn a held shortcut into dictation.
         if key == Gdk.KEY_Escape:
+            self.cancel_space_timer()
             if not self.escape_down:
                 self.escape_down = True
                 self.escape_timer = GLib.timeout_add(700, self.long_escape)
             return True
+        if self.pending and not self.voice.action:
+            return True
+        if self.page in ("compose", "new") and self.editor_key_press(event):
+            return True
+        voice_key = self.voice.handle_key(key, ctrl)
+        if voice_key is not None:
+            return voice_key
         if self.pending:
             return True
         if key == Gdk.KEY_7 and self.page in ("login", "devices"):
@@ -1478,6 +1526,15 @@ class ClientWindow(Gtk.Window):
         return False
 
     def on_key_release(self, _, event):
+        if event.hardware_keycode == self.space_keycode:
+            self.space_keycode = None
+            if self.space_hold_timer is not None:
+                self.tap_editor_space()
+            elif self.voice.action == "record":
+                self.voice.finish_record()
+            return True
+        if event.keyval == Gdk.KEY_0:
+            self.voice.held = False
         if event.keyval in (Gdk.KEY_Up, Gdk.KEY_Down) and self.navigation_key == event.keyval:
             self.navigation_release()
             return True
@@ -1485,7 +1542,7 @@ class ClientWindow(Gtk.Window):
             pressed = self.escape_down
             self.cancel_escape()
             if pressed:
-                if self.page in ("compose", "new") and self.ime and self.ime.raw:
+                if not self.voice.action and self.page in ("compose", "new") and self.ime and self.ime.raw:
                     if not self.update_ime_raw(""):
                         self.disable_ime()
                     else:
@@ -1551,6 +1608,11 @@ class ClientWindow(Gtk.Window):
         return False
 
     def on_focus_out(self, *_):
+        self.voice.held = False
+        self.cancel_space_timer()
+        self.space_keycode = None
+        if self.voice.action in ("record", "recognizing"):
+            self.voice.cancel()
         self.cancel_escape()
         self.navigation_release()
         return False
@@ -1571,6 +1633,9 @@ class ClientWindow(Gtk.Window):
 
     def _process_event(self, event):
         kind = event["kind"]
+        if kind == "speech":
+            self.voice.event(event)
+            return
         generation = event.get("event_generation")
         if kind == "signed_out":
             if generation is not None and generation < self.event_generation:
@@ -1639,7 +1704,7 @@ class ClientWindow(Gtk.Window):
             self.pending = None
             self.devices = event["items"]
             self.account_info = None
-            if self.page in ("settings", "about"):
+            if self.page in ("settings", "about", "deepseek", "deepseek_remove"):
                 self.settings_return = "devices"
             else:
                 self.show_list("devices")
@@ -1736,11 +1801,11 @@ class ClientWindow(Gtk.Window):
                 self.show_activity()
             if self.page == "approval" and not any(x["interaction_id"] == self.approval_id for x in event["interactions"]):
                 self.show_thread()
-            if not self.demo and self.page not in ("account", "logout", "thread", "settings", "setting_choice", "about", "compose", "new", "options", "option_choice", "create_confirm", "config_confirm", "message"):
+            if not self.demo and self.page not in ("account", "logout", "thread", "settings", "setting_choice", "about", "deepseek", "deepseek_remove", "compose", "new", "options", "option_choice", "create_confirm", "config_confirm", "message"):
                 self.set_status(t("待处理 {count}", count=len(event["interactions"])) if event["interactions"] else t("运行中") if event["running"] else t("在线") if event["synced"] else t("未同步"), "warning" if event["interactions"] or event["running"] or not event["synced"] else "online")
         elif kind in ("status", "notice") and self.page == "thread":
             self.show_activity()
-        elif kind in ("status", "notice") and self.page not in ("account", "logout", "settings", "setting_choice", "about", "options", "option_choice", "create_confirm", "config_confirm", "message") and (not self.demo or kind == "notice"):
+        elif kind in ("status", "notice") and not self.voice.action and self.page not in ("account", "logout", "settings", "setting_choice", "about", "deepseek", "deepseek_remove", "options", "option_choice", "create_confirm", "config_confirm", "message") and (not self.demo or kind == "notice"):
             self.set_status(event["text"])
         elif kind == "sent":
             self.pending = None
@@ -1770,6 +1835,8 @@ class ClientWindow(Gtk.Window):
 
     def on_destroy(self, *_):
         self.destroyed = True
+        self.cancel_space_timer()
+        self.voice.cancel(restore=False)
         self.cancel_escape()
         self.navigation_release()
         if getattr(self, "poll_timer", None):

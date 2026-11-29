@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -15,7 +16,7 @@ os.environ.update(LC_ALL="C.UTF-8", LANGUAGE="en")
 
 from main import ClientWindow, Gdk, Gtk
 from appearance import MENUS, theme_css
-from i18n import set_language
+from i18n import set_language, t
 from preferences import Preferences
 from folding import entry, CHUNK, VISIBLE_ITEMS
 from timeline import MORE
@@ -48,11 +49,155 @@ def key(name):
     pump()
 
 
+def hold(name, seconds=.8):
+    subprocess.run(["xdotool", "keydown", name], check=True)
+    try:
+        pump(seconds)
+    finally:
+        subprocess.run(["xdotool", "keyup", name], check=True)
+        pump()
+
+
 def screenshot(name):
     pump()
     width, height = window.get_size()
     assert (width, height) == (320, 170), (width, height, window.page)
     Gdk.pixbuf_get_from_window(window.get_window(), 0, 0, width, height).savev(str(output / name), "png", [], [])
+
+
+def check_voice_controls():
+    calls = []
+    original = window.controller.voice_command
+    window.controller.voice_command = lambda action, token, value=None: calls.append((action, token, value)) or True
+    try:
+        selected = window.live_folds.entries[window.live_folds.index]["text"]
+        key("0")
+        assert calls[-1] == ("speak", window.voice.serial, selected)
+        assert window.footer.menu == "thread_voice"
+        screenshot("native-voice-read.png")
+        key("0")
+        assert calls[-1][0] == "cancel" and window.footer.menu == "thread"
+        key("6")
+        window.editor.get_buffer().set_text("AB")
+        buffer = window.editor.get_buffer()
+        buffer.place_cursor(buffer.get_iter_at_offset(1))
+        subprocess.run(["xdotool", "keydown", "0", "keydown", "space", "key", "d", "keyup", "space", "keyup", "0"], check=True)
+        pump()
+        assert window.editor_text() == "A0 dB" and not window.voice.action
+        buffer.set_text("AB")
+        buffer.place_cursor(buffer.get_iter_at_offset(1))
+        key("space")
+        assert window.editor_text() == "A B" and not window.voice.action
+        key("0")
+        assert window.editor_text() == "A 0B" and not window.chinese
+        key("BackSpace")
+        hold("0")
+        zeros = window.editor_text()[2:-1]
+        assert zeros and set(zeros) == {"0"} and not window.chinese
+        buffer.set_text("A B")
+        buffer.place_cursor(buffer.get_iter_at_offset(2))
+        key("Shift_L")
+        assert not window.chinese
+        before = list(calls)
+        subprocess.run(["xdotool", "keydown", "Control_L", "keydown", "space"], check=True)
+        try:
+            wait_for(lambda: window.chinese)
+            pump(.85)  # Key repeat with Ctrl still down.
+            assert window.chinese and calls == before
+            subprocess.run(["xdotool", "keyup", "Control_L"], check=True)
+            pump(.8)  # Space stays down after Ctrl is released.
+        finally:
+            subprocess.run(["xdotool", "keyup", "space", "Control_L"], check=True)
+            pump()
+        assert calls == before and not window.voice.action
+        assert window.chinese and window.editor_text() == "A B"
+        key("n")
+        key("i")
+        assert window.ime.raw == "ni"
+        # A tap chooses the first candidate. A hold from the same state records.
+        first = window.ime.candidates[0]
+        before = window.editor_text()
+        key("space")
+        assert window.editor_text() == before[:2] + first + before[2:] and not window.ime.raw
+        key("n")
+        key("i")
+        before = window.editor_text()
+        count = len(calls)
+        subprocess.run(["xdotool", "keydown", "space"], check=True)
+        wait_for(lambda: window.voice.action == "record")
+        token = window.voice.serial
+        pump(.8)
+        assert window.ime.raw == "ni" and window.editor_text() == before
+        assert calls[count:] == [("record", token, None)]
+        subprocess.run(["xdotool", "keyup", "space"], check=True)
+        wait_for(lambda: window.voice.action == "recognizing")
+        assert calls[count:] == [("record", token, None), ("finish", token, None)]
+        window.controller.mail.put("speech", token=token, state="recording")
+        pump()
+        assert window.status.get_text() == t("正在识别")
+        key("Escape")
+        assert not window.voice.action and window.ime.raw == "ni" and window.editor_text() == before
+        # Zero still selects the tenth candidate on a full page.
+        with patch.object(window, "ime_candidate_page", return_value=(0, 10)):
+            tenth = window.ime.candidates[9]
+            key("0")
+            assert window.chinese and window.editor_text() == before[:-1] + tenth + "B"
+        before = window.editor_text()
+        key("n")
+        key("i")
+        key("ctrl+space")
+        assert not window.chinese and window.editor_text() == before[:-1] + "niB"
+        buffer.set_text("A B")
+        buffer.place_cursor(buffer.get_iter_at_offset(2))
+        subprocess.run(["xdotool", "keydown", "space"], check=True)
+        wait_for(lambda: window.voice.action == "record")
+        token = window.voice.serial
+        assert calls[-1] == ("record", token, None)
+        assert window.status.get_text() == t("准备录音")
+        screenshot("native-voice-open-mic.png")
+        window.controller.mail.put("speech", token=token, state="recording")
+        pump()
+        assert window.status.get_text() == t("正在录音")
+        screenshot("native-voice-record.png")
+        key("ctrl+Return")
+        key("Return")
+        assert window.page == "compose" and window.editor_text() == "A B"
+        subprocess.run(["xdotool", "keyup", "space"], check=True)
+        wait_for(lambda: window.voice.action == "recognizing")
+        assert calls[-1] == ("finish", token, None)
+        key("ctrl+space")
+        assert not window.chinese and window.voice.action == "recognizing"
+        key("ctrl+Return")
+        assert window.page == "compose" and not window.pending
+        window.controller.mail.put("speech", token=token, state="text", text="合成听写")
+        wait_for(lambda: window.editor_text() == "A 合成听写B")
+        assert window.page == "compose" and not window.pending
+        screenshot("native-voice-draft.png")
+        subprocess.run(["xdotool", "keydown", "space"], check=True)
+        wait_for(lambda: window.voice.action == "record")
+        token = window.voice.serial
+        key("Escape")
+        subprocess.run(["xdotool", "keyup", "space"], check=True)
+        window.controller.mail.put("speech", token=token, state="text", text="过期结果")
+        pump()
+        assert calls[-1] == ("cancel", token, None)
+        assert not window.voice.action and window.editor_text() == "A 合成听写B"
+        # A nearly full draft must keep the suffix after the insertion point.
+        prefix = "A" * 8183
+        buffer.set_text(prefix + "TAIL")
+        buffer.place_cursor(buffer.get_iter_at_offset(len(prefix)))
+        key("ctrl+space")
+        key("n")
+        key("i")
+        hold("space")
+        assert window.voice.action == "recognizing"
+        window.controller.mail.put("speech", token=window.voice.serial, state="text", text="abcdef")
+        wait_for(lambda: not window.voice.action)
+        assert window.editor_text() == prefix + "niabcTAIL"
+        key("Escape")
+        assert window.page == "thread"
+    finally:
+        window.controller.voice_command = original
 
 
 try:
@@ -174,11 +319,14 @@ try:
                 assert not layout.is_ellipsized(), (language, menu)
                 assert all(item in window.footer.get_text() for item in window.footer.items)
                 assert tuple(window.get_size()) == (320, 170)
-            window.show_settings(5)
+            window.show_settings(7)
             pump()
+            rows = window.listbox.get_children()
             row = window.listbox.get_selected_row()
-            assert row.get_index() == 5
+            assert row == rows[-1]
+            assert [r.get_child().get_text() for r in rows[-3:]] == [t("DeepSeek 语音"), t("退出登录"), t("关于")]
             assert row.translate_coordinates(window, 0, row.get_allocated_height())[1] <= window.footer.get_allocation().y
+            screenshot(f'native-settings-last-{language}-{theme}.png')
             before = window.preferences.path.read_bytes()
             key('Return')
             assert window.page == 'about'
@@ -195,8 +343,39 @@ try:
             assert window.page == 'about' and window.status.get_text() == ''
             screenshot(f'native-about-{language}-{theme}.png')
             key('Escape')
-            assert window.page == 'settings' and window.listbox.get_selected_row().get_index() == 5
+            assert window.page == 'settings' and window.listbox.get_selected_row().get_child().get_text() == t("关于")
             assert window.preferences.path.read_bytes() == before
+            key('Up')
+            key('Return')
+            assert window.page == 'logout'
+            key('Escape')
+            assert window.page == 'settings' and window.listbox.get_selected_row().get_child().get_text() == t("退出登录")
+            key('Up')
+            key('Return')
+            assert window.page == 'deepseek' and window.footer.menu == 'voice_setup'
+            window.controller.mail.put('devices', items=window.devices)
+            pump()
+            assert window.page == 'deepseek'
+            screenshot(f'native-voice-key-{language}-{theme}.png')
+            with patch.object(window.controller, 'voice_command', return_value=True) as command:
+                key('Return')
+                token = window.voice.serial
+                command.assert_called_with('pair', token, language)
+                window.controller.mail.put('speech', token=token, state='pair_ready',
+                                           url='https://192.0.2.20:54321/this-is-only-a-test-code',
+                                           fingerprint='0123456789ABCDEF' * 4)
+                pump()
+                assert window.voice.action == 'pair' and window.footer.menu == 'voice_pair'
+                screenshot(f'native-voice-phone-{language}-{theme}.png')
+                key('Escape')
+                command.assert_called_with('cancel', token)
+                assert window.footer.menu == 'voice_setup' and not window.voice.action
+            key('ctrl+d')
+            assert window.page == 'deepseek_remove'
+            key('Escape')
+            assert window.page == 'deepseek' and window.footer.menu == 'voice_setup'
+            key('Escape')
+            assert window.page == 'settings' and window.listbox.get_selected_row().get_child().get_text() == t("DeepSeek 语音")
     window.preferences.language = stored.language
     # Reproduce overflow with complete, long action labels: the final action
     # must move to a visible second line, never shrink or disappear.
@@ -269,6 +448,15 @@ try:
     assert window.page == 'directories' and not window.controller.demo_configs
     key("7")
     assert window.page == 'new' and window.editor_text() == '/demo/cardputer'
+    key("0")
+    assert window.editor_text().endswith("0")
+    key("ctrl+space")
+    assert window.chinese and window.editor_text().endswith("0")
+    key("n")
+    key("i")
+    assert window.ime.raw == "ni"
+    key("ctrl+space")
+    assert not window.chinese and window.editor_text().endswith("0ni")
     key("ctrl+a")
     subprocess.run(["xdotool", "type", "--clearmodifiers", "/demo/empty"], check=True)
     pump()
@@ -532,6 +720,7 @@ try:
     key('ctrl+Return')
     wait_for(lambda: window.page == 'thread' and not window.pending)
     assert '\nalternate send' in window.snapshot['text']
+    check_voice_controls()
     window.show_auth(dict(code="DEMO-ONLY", url="https://auth.kimi.com/demo?code=DEMO-ONLY"))
     screenshot("native-auth-demo.png")
     subprocess.run(["xdotool", "keydown", "Escape"], check=True)

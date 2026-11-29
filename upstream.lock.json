@@ -58,6 +58,30 @@
   ],
   "relay": "https://code-rc.kimi.com",
   "oauth_host": "https://auth.kimi.com",
+  "deepseek_voice": {
+    "checked_at": "2026-11-27",
+    "authentication": "Bearer API Key",
+    "key_page": "https://platform.deepseek.com/api_keys",
+    "verify": "https://api.deepseek.com/models",
+    "tts": "https://api.deepseek.com/v1/tools/tts",
+    "asr": "https://api.deepseek.com/v1/tools/asr",
+    "references": [
+      "https://api-docs.deepseek.com/zh-cn/api/deepseek-api/",
+      "https://api-docs.deepseek.com/zh-cn/api/list-models/",
+      "https://api-docs.deepseek.com/zh-cn/api/tts/",
+      "https://api-docs.deepseek.com/zh-cn/guides/asr/"
+    ]
+  },
+  "device_audio": {
+    "checked_at": "2026-11-28",
+    "factory_test_commit": "8571c69b1ed3b8394be9f82f4b4bee214dbdac61",
+    "runtime": "libpulse-simple.so.0 (libpulse0), alsa-utils",
+    "references": [
+      "https://github.com/CardputerZero/FactoryTest/blob/8571c69b1ed3b8394be9f82f4b4bee214dbdac61/src/platform/audio_service.cpp",
+      "https://github.com/CardputerZero/Template/wiki/Peripheral-Development-Guide#audio-codec",
+      "https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html"
+    ]
+  },
   "pinyin": {
     "repository": "https://github.com/libpinyin/libpinyin",
     "runtime": "libpinyin.so.15",

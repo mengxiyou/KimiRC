@@ -74,6 +74,7 @@ class Controller:
         self.mail = Mailbox()
         self.demo = demo
         self.client_factory = client_factory
+        self.voice = None
         self.ready = threading.Event()
         self.stopped = False
         self.thread = threading.Thread(target=self._thread, name="kimi-network", daemon=True)
@@ -124,6 +125,26 @@ class Controller:
         if generation is not None:
             data.setdefault("event_generation", generation)
         self.mail.put(kind, **data)
+
+    def voice_command(self, action, token, value=None):
+        # Microphone stop/cancel must also work while a Kimi request is waiting.
+        if self.stopped or not self.ready.is_set():
+            return False
+        def dispatch():
+            try:
+                if self.voice is None:
+                    if action == "cancel":
+                        return
+                    from deepseek_voice import VoiceSession
+                    self.voice = VoiceSession(self.emit, demo=self.demo)
+                self.voice.command(action, token, value)
+            except (OSError, RuntimeError, ValueError):
+                self.emit("speech", token=token, state="error", message="语音设备或本地密钥不可用")
+        try:
+            self.loop.call_soon_threadsafe(dispatch)
+        except RuntimeError:
+            return False
+        return True
 
     async def _cancel(self, name):
         task = getattr(self, name, None)
@@ -277,6 +298,8 @@ class Controller:
                         self.pending_write_context = None
                     self.emit("done", action=action)
         finally:
+            if self.voice is not None:
+                await self.voice.close()
             await self._cancel("login_task")
             if self.auth_cleanup_task is not None:
                 await asyncio.gather(self.auth_cleanup_task, return_exceptions=True)

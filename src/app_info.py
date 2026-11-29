@@ -1,7 +1,7 @@
 """Public application identity. Development versions are not shipped."""
 from pathlib import Path
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 AUTHOR_NAMES = {"zh": "梦西游啊游", "en": "mengxiyou"}
 EMAIL = "gzp16@163.com"
 PROJECT_URL = "https://github.com/mengxiyou/KimiRC"

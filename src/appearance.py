@@ -52,7 +52,7 @@ MENUS = {
     "account": [("6", "退出登录")],
     "sessions": [("5", "刷新"), ("6", "新建"), ("8", "删除")],
     "delete": [("ESC", "取消"), ("Enter", "删除")],
-    "thread": [("5", "最新"), ("6", "输入"), ("7", "审批"), ("8", "停止"), ("9", "配置")],
+    "thread": [("5", "最新"), ("6", "输入"), ("7", "审批"), ("8", "停止"), ("9", "配置"), ("0", "朗读")],
     "directory_home": [("7", "手输路径")],
     "directories": [("5", "隐藏项"), ("6", "选定"), ("7", "手输路径")],
     "options_create": [("←→/ZC", "修改"), ("Enter", "创建")],
@@ -60,10 +60,16 @@ MENUS = {
     "option_choice": [("ESC", "返回"), ("←→/ZC", "选择"), ("Enter", "选择")],
     "create_confirm": [("ESC", "返回配置"), ("Enter", "创建")],
     "config_confirm": [("ESC", "返回配置"), ("Enter", "保存")],
-    "compose": [("Enter", "发送"), ("Ctrl+Enter", "换行"), ("Ctrl+Space", "中/英")],
-    "compose_ctrl": [("Ctrl+Enter", "发送"), ("Enter", "换行"), ("Ctrl+Space", "中/英")],
+    "compose": [("Enter", "发送"), ("Ctrl+Enter", "换行"), ("Ctrl+Space", "中/英"), ("", "长按空格听写")],
+    "compose_ctrl": [("Ctrl+Enter", "发送"), ("Enter", "换行"), ("Ctrl+Space", "中/英"), ("", "长按空格听写")],
+    "dictating": [("", "松开空格停止录音"), ("ESC", "取消")],
+    "recognizing": [("ESC", "取消听写")],
+    "voice_setup": [("Enter", "手机填写")],
+    "voice_connected": [("Enter", "更换密钥"), ("Ctrl+D", "移除密钥")],
+    "voice_pair": [("ESC", "取消")],
+    "voice_remove": [("ESC", "取消"), ("Enter", "移除密钥")],
     "new": [("Ctrl+Space", "中/英")],
-    "pinyin": [("1–9/0", "选词"), ("←→/ZC", "翻页"), ("Space", "首选"), ("ESC", "清除")],
+    "pinyin": [("1–9/0", "选词"), ("←→/ZC", "翻页"), ("Space", "首选"), ("ESC", "清除"), ("Ctrl+Space", "中/英")],
     "reject": [("5", "拒绝✓"), ("6", "允许"), ("ESC", "取消"), ("Enter", "确认")],
     "approve": [("5", "拒绝"), ("6", "允许✓"), ("ESC", "取消"), ("Enter", "确认")],
     "logout": [("ESC", "取消"), ("Enter", "退出登录")],
@@ -72,6 +78,32 @@ MENUS = {
     "setting_choice": [("ESC", "返回"), ("←→/ZC", "选择"), ("Enter", "选择")],
     "about": [],
 }
+MENUS["thread_voice"] = MENUS["thread"][:-1] + [("0", "停止朗读")]
+MENUS["pinyin_voice"] = MENUS["pinyin"] + [("", "长按空格听写")]
+
+
+def qr_widget(url, extent=108):
+    import qrcode
+    qr = qrcode.QRCode(border=4, error_correction=qrcode.constants.ERROR_CORRECT_L)
+    qr.add_data(url)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    area = Gtk.DrawingArea()
+    area.set_size_request(extent, extent)
+    def draw(widget, cr):
+        size = min(widget.get_allocated_width(), widget.get_allocated_height())
+        scale = max(1, size // len(matrix))
+        offset = (size - len(matrix) * scale) // 2
+        cr.set_source_rgb(1, 1, 1)
+        cr.paint()
+        cr.set_source_rgb(0, 0, 0)
+        for y, line in enumerate(matrix):
+            for x, cell in enumerate(line):
+                if cell:
+                    cr.rectangle(offset + x * scale, offset + y * scale, scale, scale)
+        cr.fill()
+    area.connect("draw", draw)
+    return area
 
 
 class MenuBar(Gtk.Label):
@@ -104,7 +136,7 @@ class MenuBar(Gtk.Label):
                 line = candidate
         self.set_text("\n".join(lines + [line]))
 
-    def show_hint(self, text):
+    def show_hint(self, text, duration=900):
         if self.hint_timer:
             GLib.source_remove(self.hint_timer)
         self.set_text(text)
@@ -112,7 +144,7 @@ class MenuBar(Gtk.Label):
             self.hint_timer = None
             self.set_menu(self.menu)
             return False
-        self.hint_timer = GLib.timeout_add(900, restore)
+        self.hint_timer = GLib.timeout_add(duration, restore)
 
 
 def tone(label, name):

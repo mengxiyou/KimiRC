@@ -19,14 +19,16 @@ def token_response(data):
             "expires_at": time.time() + expires, "expires_in": expires}
 
 
-class AuthStore:
+class PrivateStore:
+    filename = ""
+
     def __init__(self, directory=None):
         self.directory = Path(directory) if directory is not None else private_directory("config")
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
-        self.path = self.directory / "native-auth.json"
+        self.path = self.directory / self.filename
 
-    def load(self):
+    def read(self):
         try:
             fd = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         except FileNotFoundError:
@@ -36,14 +38,12 @@ class AuthStore:
                 raise ValueError("本地认证文件无效，请退出登录后重试")
             os.fchmod(stream.fileno(), 0o600)
             data = json.load(stream)
-        if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k] for k in ("access_token", "refresh_token")):
-            raise ValueError("本地认证文件无效，请退出登录后重试")
-        if not isinstance(data.get("expires_at"), (int, float)) or not math.isfinite(data["expires_at"]):
-            raise ValueError("本地认证文件无效，请退出登录后重试")
-        return data
+            if not isinstance(data, dict):
+                raise ValueError("本地认证文件格式无效")
+            return data
 
     def save(self, token):
-        fd, temporary = tempfile.mkstemp(prefix=".native-auth-", dir=self.directory)
+        fd, temporary = tempfile.mkstemp(prefix="." + self.path.stem + "-", dir=self.directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 os.fchmod(stream.fileno(), 0o600)
@@ -56,3 +56,17 @@ class AuthStore:
 
     def clear(self):
         self.path.unlink(missing_ok=True)
+
+
+class AuthStore(PrivateStore):
+    filename = "native-auth.json"
+
+    def load(self):
+        data = self.read()
+        if data is None:
+            return None
+        if any(not isinstance(data.get(k), str) or not data[k] for k in ("access_token", "refresh_token")):
+            raise ValueError("本地认证文件无效，请退出登录后重试")
+        if not isinstance(data.get("expires_at"), (int, float)) or not math.isfinite(data["expires_at"]):
+            raise ValueError("本地认证文件无效，请退出登录后重试")
+        return data

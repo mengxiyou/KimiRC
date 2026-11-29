@@ -1,15 +1,14 @@
-# KimiRC 1.0.2
+# KimiRC 1.0.3
 
-本版本改进 CardputerZero / Lite 开机后首次从启动器打开 KimiRC 的过程。
+本版支持用自己的 DeepSeek API Key 朗读单条会话消息，或用 CardputerZero 的内置麦克风听写草稿。
 
-- 内屏暂被其他显示服务占用时，KimiRC 最多等待 30 秒。取得内屏后，显示宿主有独立的客户端启动时间。
-- 从 Launcher 打开时，支持的内屏直接显示标志和当前语言的加载提示。应用利用等待内屏的时间并行加载客户端依赖和显示宿主，内屏可用后才接管显示与输入。随后一边准备窗口，一边读取设备列表。首页绘制完成后切换。
-- 修复了内屏交接导致启动标志重复出现、长按 ESC 返回启动器时再次闪出“加载中”的问题。首次标志之后的屏幕交接使用黑色背景。
-- 启动超时或被取消后，KimiRC 会清理本次启动的显示宿主和客户端，释放单实例锁，方便再次打开。
-- 设备日志增加分阶段启动计时，可以区分等待内屏、账号认证和页面绘制，并识别设备列表、登录页和连接提示页。
+- 在首页打开「7 设置 → DeepSeek 语音」。手机和设备连接同一 Wi-Fi，手机扫第一个码创建并复制 Key。在 Cardputer 上按 Enter 显示第二个码，用手机扫码粘贴 Key，点「验证并绑定」。已有 Key 可直接扫第二个码。[绑定详情](https://github.com/mengxiyou/KimiRC/blob/v1.0.3/docs/USER_GUIDE.md#deepseek-朗读和听写)
+- 在会话中选中一条消息，按 0 朗读，再按 0 或 ESC 停止。应用只把选中的正文发给 DeepSeek。
+- 在消息输入页按住空格说话，松开转写到草稿光标处。短按空格可输入空格或确认拼音候选。录音最长 120 秒，ESC 可取消，识别后的文字可编辑并按原有按键发送。
+- 消息和目录输入页用 Ctrl+空格切换中英文。数字 0 可输入数字，有拼音候选时选本页第十项。设置菜单的最后一项是「关于」。
 
-作者：梦西游啊游 / mengxiyou，gzp16@163.com。
+语音调用使用自己的 DeepSeek 账户，按开放平台规则计费。[语音合成](https://api-docs.deepseek.com/zh-cn/guides/tts/) · [语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)
 
-需联网并在电脑端持续运行 `kimi rc`。本应用由社区独立开发，非 Moonshot 官方应用。暂不支持附件、音频和复杂交互提问。
+安装 ARM64 包后，在电脑上运行 `kimi rc` 并保持联网。设备上的安装命令为 `sudo apt install ./kimi-remote_1.0.3-1_arm64.deb`。
 
-取得 `.deb` 后在设备执行 `sudo apt install ./kimi-remote_1.0.2-1_arm64.deb`。源码、构建方法和 MIT 许可证随仓库提供。
+作者为梦西游啊游 / mengxiyou，联系邮箱为 gzp16@163.com。KimiRC 是按 MIT 许可证发布的社区独立客户端。
