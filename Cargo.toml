@@ -1,0 +1,39 @@
+[package]
+name = "kimi-remote"
+version = "1.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+build = "rust/build.rs"
+
+[[bin]]
+name = "kimi-remote"
+path = "rust/main.rs"
+
+[dependencies]
+ab_glyph = "0.2"
+futures-util = { version = "0.3", features = ["sink"] }
+getrandom = "0.2"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+libloading = "0.8"
+memmap2 = "0.9"
+qrcodegen = "1.8"
+rcgen = "0.13"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "cookies", "multipart", "stream"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "process", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+url = "2"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

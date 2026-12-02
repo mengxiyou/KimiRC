@@ -26,6 +26,7 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.polls = 0
         self.ws_count = 0
         self.prompt_status = 200
+        self.prompt_state = "running"
         self.protocol = 2
         self.transcript = False
         self.reject_legacy_subscription = False
@@ -156,7 +157,10 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["content"], [dict(type="text", text="demo 456")])
             self.assertNotIn("permission_mode", body)
             self.first_prompt.set()
-            return web.json_response(dict(code=0 if self.prompt_status == 200 else 50001, data={}), status=self.prompt_status)
+            receipt = dict(prompt_id=body.get("prompt_id", "generated"), user_message_id="user-1",
+                           status=self.prompt_state, content=body["content"], created_at="2026-01-01T00:00:00Z")
+            return web.json_response(dict(code=0 if self.prompt_status == 200 else 50001,
+                                          data=receipt if self.prompt_status == 200 else {}), status=self.prompt_status)
         if path.endswith(":delete"):
             self.assertEqual(request.method, "POST")
             self.assertEqual(await request.json(), {})

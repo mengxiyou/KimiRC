@@ -1,14 +1,9 @@
-# KimiRC 1.0.3
+# KimiRC 1.1.0
 
-本版支持用自己的 DeepSeek API Key 朗读单条会话消息，或用 CardputerZero 的内置麦克风听写草稿。
+KimiRC 1.1.0 将 CardputerZero 客户端迁移到了 Rust。打开应用就能操作登录页或设备列表，账号恢复和远端刷新在首屏显示后进行。从 1.0.3 升级会沿用已有登录资料、按键偏好和语音绑定。
 
-- 在首页打开「7 设置 → DeepSeek 语音」。手机和设备连接同一 Wi-Fi，手机扫第一个码创建并复制 Key。在 Cardputer 上按 Enter 显示第二个码，用手机扫码粘贴 Key，点「验证并绑定」。已有 Key 可直接扫第二个码。[绑定详情](https://github.com/mengxiyou/KimiRC/blob/v1.0.3/docs/USER_GUIDE.md#deepseek-朗读和听写)
-- 在会话中选中一条消息，按 0 朗读，再按 0 或 ESC 停止。应用只把选中的正文发给 DeepSeek。
-- 在消息输入页按住空格说话，松开转写到草稿光标处。短按空格可输入空格或确认拼音候选。录音最长 120 秒，ESC 可取消，识别后的文字可编辑并按原有按键发送。
-- 消息和目录输入页用 Ctrl+空格切换中英文。数字 0 可输入数字，有拼音候选时选本页第十项。设置菜单的最后一项是「关于」。
+- **启动更快。** 首屏直接写入内屏，固定文字使用预生成字模。在一台 CardputerZero 上，从松开启动器确认键到读回完整登录页，SD 缓存热读的中位数为 53 毫秒，冷读为 174 毫秒，两组各测 5 次。
+- **会话标题首次出现就能读。** 遇到尚未载入的中文或日文字符时，程序在显示该帧前完成字形绘制，减少进入会话列表时的乱码闪现。
+- **在已停止的会话中继续聊。** 新消息获确认后，详情页自动跟随本轮回复。支持 Kimi Code 2.7.2 的心跳和运行状态，漏收流式正文或结束事件时，原页会补回已保存的回复，并更新右上角状态。已在 CardputerZero 上用官方 2.7.2 服务和合成会话验证慢回复与漏收事件，用户也已在设备上确认续聊正常。
 
-语音调用使用自己的 DeepSeek 账户，按开放平台规则计费。[语音合成](https://api-docs.deepseek.com/zh-cn/guides/tts/) · [语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)
-
-安装 ARM64 包后，在电脑上运行 `kimi rc` 并保持联网。设备上的安装命令为 `sudo apt install ./kimi-remote_1.0.3-1_arm64.deb`。
-
-作者为梦西游啊游 / mengxiyou，联系邮箱为 gzp16@163.com。KimiRC 是按 MIT 许可证发布的社区独立客户端。
+**安装**　升级前先退出正在运行的 KimiRC。可在 CardputerZero 商店搜索 KimiRC（分享码 `KIRC`），或下载本页的 ARM64 安装包，在设备上运行 `sudo apt install ./kimi-remote_1.1.0-1_arm64.deb`。电脑端保持 `kimi rc` 在线，两端使用同一 Kimi 账号。[使用说明](https://github.com/mengxiyou/KimiRC/blob/v1.1.0/docs/USER_GUIDE.md)

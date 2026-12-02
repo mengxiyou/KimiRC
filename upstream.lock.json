@@ -2,9 +2,19 @@
   "checked_at": "2026-11-08",
   "repository": "https://github.com/MoonshotAI/kimi-code",
   "commit": "eb2035f3cad57cc12d4d5082ec626f7f0ea5f651",
-  "adapter": "native-gtk-conversation-v2",
+  "adapter": "native-rust-conversation-v2",
   "reference_version": "2.5.2",
   "compatibility_references": [
+    {
+      "version": "2.7.2",
+      "commit": "56145f849caa305d42acd09b67fb65d11146f887",
+      "paths": [
+        "packages/kap-server/src/protocol/ws-control.ts",
+        "packages/kap-server/src/transport/ws/v1/wsConnectionV1.ts",
+        "packages/kap-server/src/routes/sessions.ts",
+        "packages/kap-server/src/routes/conversation.ts"
+      ]
+    },
     {
       "version": "2.4.1",
       "commit": "2c73f3f50af4fa7f2540ca0d2e33b07a1408e3a7",
@@ -20,6 +30,7 @@
         "packages/kap-server/src/transport/ws/v1/wsConnectionV1.ts",
         "packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts",
         "packages/kap-server/src/routes/sessions.ts",
+        "packages/kap-server/src/protocol/rest-prompt.ts",
         "packages/agent-core-v2/src/app/sessionManager/sessionManagerService.ts",
         "packages/kap-server/src/routes/sessionAgentConfig.ts",
         "packages/kap-server/src/routes/modelCatalog.ts",
@@ -92,5 +103,12 @@
     ],
     "distribution": "System Debian/Ubuntu packages; no library or dictionary copied into this repository"
   },
-  "notes": "Official implementation references, not a stable public API guarantee. Both supported dialects use protocol_version 2; known hello fields select the subscription and REST history shape. Authenticated transcript latest/older history has been verified read-only; the conversation dialect is covered by synthetic HTTP/WS tests. Unknown formats fail closed."
+  "notes": "Both supported dialects use protocol_version 2. Known hello fields select the subscription and REST history shape. The Rust client exercises both dialects with synthetic HTTP/WS peers. Authenticated read-only transcript history measurements in docs/VALIDATION.md belong to the 1.x client. Unknown shapes keep remote writes disabled.",
+  "client_runtime": {
+    "implementation": "Rust",
+    "toolchain": "rust-toolchain.toml",
+    "dependencies": "Cargo.lock",
+    "panel": "Linux fbdev RGB565 / evdev",
+    "desktop": "SDL2"
+  }
 }

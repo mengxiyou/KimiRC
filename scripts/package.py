@@ -1,173 +1,134 @@
 #!/usr/bin/env python3
-"""Build a root-owned Debian package on a native Linux temporary filesystem."""
+"""构建用于 CardputerZero 内屏启动器的 Rust ARM64 Debian 包。"""
 import argparse
-from array import array
 import hashlib
 import json
 import os
-import platform
+from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
-from pathlib import Path
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cursor_theme import write_theme
+import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from app_info import VERSION, MAINTAINER
+from app_info import MAINTAINER, VERSION
+
+TARGET = "aarch64-unknown-linux-gnu"
+CARGO = ["bash", str(ROOT / "scripts/rust-cargo.sh")]
+BUILD = ROOT / "build/cargo-arm64"
 
 
-def install_startup_images(assets):
-    import gi
-    gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import GdkPixbuf
-    for theme in ("dark", "light"):
-        for language in ("en", "zh"):
-            name = f"startup-{theme}-{language}.png"
-            path = assets / name
-            shutil.copyfile(ROOT / "assets" / name, path)
-            pix = GdkPixbuf.Pixbuf.new_from_file(str(path))
-            channels = pix.get_n_channels()
-            if (pix.get_width(), pix.get_height(), pix.get_rowstride()) != (320, 170, 320 * channels):
-                raise ValueError(f"Invalid 320×170 startup image: {name}")
-            rgb = pix.get_pixels()
-            packed = array("H", ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3
-                                 for r, g, b in zip(rgb[0::channels], rgb[1::channels], rgb[2::channels])))
-            if sys.byteorder != "little":
-                packed.byteswap()
-            path.with_suffix(".rgb565").write_bytes(packed.tobytes())
+def compile_binary():
+    subprocess.run([*CARGO, "build", "--release", "--locked", "--target", TARGET,
+                    "--target-dir", str(BUILD)], cwd=ROOT, check=True)
+    binary = BUILD / TARGET / "release/kimi-remote"
+    with binary.open("rb") as stream:
+        header = stream.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != 183:
+        raise ValueError("编译输出必须为小端 ARM64 ELF64")
+    versions = subprocess.check_output(["readelf", "--version-info", binary], text=True)
+    glibc = max(tuple(map(int, match.split("."))) for match in re.findall(r"\bGLIBC_([\d.]+)", versions))
+    return binary, ".".join(map(str, glibc))
+
+
+def license_notices():
+    meta = json.loads(subprocess.check_output(
+        [*CARGO, "metadata", "--format-version=1", "--locked", "--offline", "--filter-platform", TARGET], cwd=ROOT))
+    texts = {}
+    inventory = []
+    for crate in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
+        if not crate["source"]:
+            continue
+        folder = Path(crate["manifest_path"]).parent
+        candidates = set()
+        if crate.get("license_file"):
+            candidates.add(folder / crate["license_file"])
+        for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "license*", "licenses/*"):
+            candidates.update(p for p in folder.glob(pattern) if p.is_file())
+        indices = []
+        for file in sorted(candidates):
+            data = file.read_text(encoding="utf-8", errors="replace").strip()
+            if data:
+                indices.append(str(texts.setdefault(data, len(texts) + 1)))
+        inventory.append(f"{crate['name']} {crate['version']}  {crate['license'] or ''}  [{', '.join(indices)}]")
+    font = Path("/usr/share/doc/fonts-noto-cjk/copyright").read_text(encoding="utf-8")
+    return "\n".join(inventory) + "\n\n" + "\n\n".join(f"[{i}]\n{data}" for data, i in texts.items()) + "\n\nNoto Sans CJK\n" + font
 
 
 def build_package(output, maintainer=MAINTAINER):
     if os.name != "posix" or not shutil.which("dpkg-deb"):
-        raise RuntimeError("Run packaging inside Linux/WSL with dpkg-deb")
+        raise RuntimeError("请在安装了 dpkg-deb 的 Linux 或 WSL 下构建")
     manifest = json.loads((ROOT / "app-builder.json").read_text(encoding="utf-8"))
-    package, version = manifest["package_name"], manifest["version"]
-    if version != VERSION:
-        raise ValueError("Manifest and public application version must match")
-    if package != "kimi-remote" or manifest["bin_name"] != package:
-        raise ValueError("This package layout is specific to kimi-remote")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or any(c in maintainer for c in "\r\n"):
-        raise ValueError("Invalid version or maintainer")
+    version = manifest["version"]
+    rust = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+    if ([manifest["package_name"], manifest["bin_name"], rust["name"]] != ["kimi-remote"] * 3
+            or version != VERSION or version != rust["version"] or not re.fullmatch(r"\d+\.\d+\.\d+", version)
+            or any(c in maintainer for c in "\r\n")):
+        raise ValueError("项目标识或版本不一致")
+    binary, glibc = compile_binary()
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    name = f"{package}_{version}-1_arm64.deb"
-    with tempfile.TemporaryDirectory(prefix="kimi-remote-deb-", dir="/tmp") as temp:
-        temp = Path(temp)
-        stage = temp / "root"
-        share = stage / "usr/share/kimi-remote"
-
-        def write(path, data, mode=0o644):
+    name = f"kimi-remote_{version}-1_arm64.deb"
+    with tempfile.TemporaryDirectory(prefix="kimirc-rust-deb-") as temp:
+        stage = Path(temp) / "root"
+        def write(rel, data, mode=0o644):
+            path = stage / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(data, encoding="utf-8")
             path.chmod(mode)
 
-        for directory in ("src", "compositor", "xkb"):
-            shutil.copytree(ROOT / directory, share / directory,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        write_theme(share / "cursors")
-        compiler = "gcc" if platform.machine() in ("aarch64", "arm64") else "aarch64-linux-gnu-gcc"
-        if not shutil.which(compiler):
-            raise RuntimeError(f"Missing ARM64 compiler: {compiler}; run scripts/dev.sh setup")
-        library = share / "lib/libkimi-seat.so"
-        library.parent.mkdir(parents=True)
-        subprocess.run([compiler, "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-Wl,-z,relro,-z,now", "-o", str(library), str(ROOT / "native/input_seat.c"), "-ldl"], check=True)
-        icon = share / "assets/app-icon.png"
-        icon.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / "assets/app-icon.png", icon)
-        install_startup_images(icon.parent)
-        launcher_icon = stage / "usr/share/APPLaunch/share/images/kimi-remote.png"
-        launcher_icon.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / "assets/app-icon.png", launcher_icon)
-        write(stage / "usr/bin/kimi-remote", """#!/bin/sh
-if read -r KIMI_REMOTE_ENTRY_UPTIME _ < /proc/uptime; then
-    export KIMI_REMOTE_ENTRY_UPTIME
-fi
-exec /usr/bin/python3 -S /usr/share/kimi-remote/src/device_launcher.py "$@"
-""", 0o755)
-        write(stage / "usr/share/APPLaunch/applications/kimi-remote.desktop", """[Desktop Entry]
-Type=Application
-Name=KimiRC
-Comment=Native Kimi Remote Control client
-Exec=/usr/bin/kimi-remote --from-launcher
-Icon=share/images/kimi-remote.png
-Terminal=false
-Categories=Development;
-StartupNotify=false
-""")
-        write(share / "desktop/kimi-remote.desktop", """[Desktop Entry]
-Type=Application
-Name=KimiRC
-Comment=Native Kimi Remote Control client
-Exec=/usr/bin/kimi-remote --desktop
-Icon=/usr/share/kimi-remote/assets/app-icon.png
-Terminal=false
-Categories=Development;
-StartupNotify=false
-""")
-        # Ship the public guide only. Internal version mappings, development
-        # logs, test evidence and old screenshots belong in the source workspace.
-        for source, name_in_package in (("LICENSE", "LICENSE"), ("docs/USER_GUIDE.md", "README.md")):
-            destination = stage / "usr/share/doc/kimi-remote" / name_in_package
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / source, destination)
-        installed_size = sum((path.stat().st_size + 1023) // 1024 for path in stage.rglob("*") if path.is_file())
-        # The seat adapter is compiled for the ARM64 Cardputer image.
-        write(stage / "DEBIAN/control", f"""Package: {package}
+        def copy(rel, source, mode=0o644):
+            path = stage / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, path)
+            path.chmod(mode)
+
+        copy("usr/bin/kimi-remote", binary, 0o755)
+        for rel in ("usr/share/APPLaunch/share/images/kimi-remote.png", "usr/share/kimi-remote/assets/app-icon.png"):
+            copy(rel, ROOT / "assets/app-icon.png")
+        desktop = ("[Desktop Entry]\nType=Application\nName=KimiRC\nComment=Native Kimi Remote Control client\n"
+                   "Exec=/usr/bin/kimi-remote {args}\nIcon={icon}\nTerminal=false\nCategories=Development;\nStartupNotify=false\n")
+        write("usr/share/APPLaunch/applications/kimi-remote.desktop",
+              desktop.format(args="--from-launcher", icon="share/images/kimi-remote.png"))
+        write("usr/share/kimi-remote/desktop/kimi-remote.desktop",
+              desktop.format(args="--desktop", icon="/usr/share/kimi-remote/assets/app-icon.png"))
+        copy("usr/share/doc/kimi-remote/LICENSE", ROOT / "LICENSE")
+        copy("usr/share/doc/kimi-remote/README.md", ROOT / "docs/USER_GUIDE.md")
+        write("usr/share/doc/kimi-remote/copyright", license_notices())
+        size = sum((p.stat().st_size + 1023) // 1024 for p in stage.rglob("*") if p.is_file())
+        write("DEBIAN/control", f"""Package: kimi-remote
 Version: {version}-1
 Architecture: arm64
 Maintainer: {maintainer}
 Section: utils
 Priority: optional
-Installed-Size: {installed_size}
-Depends: python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-aiohttp, python3-qrcode, python3-cryptography, libpulse0, alsa-utils, fonts-noto-cjk, libpinyin15 (>= 2.8), labwc, swaybg, udev, libc6 (>= 2.34)
-Description: Compact Kimi Remote Control client for CardputerZero
- Native GTK UI with official OAuth and Remote Control REST/WebSocket.
- Uses a per-app compositor on the internal screen and keeps user data
- in XDG directories. Device-code login completes on a phone or computer.
-""")
-        write(stage / "DEBIAN/postinst", """#!/bin/sh
-set -e
-if [ "$1" = configure ]; then
-    py3compile -f -p kimi-remote /usr/share/kimi-remote/src
-fi
-""")
-        write(stage / "DEBIAN/prerm", """#!/bin/sh
-set -e
-case "$1" in
-    remove|upgrade|deconfigure)
-        if command -v py3clean >/dev/null; then
-            py3clean -p kimi-remote /usr/share/kimi-remote/src
-        fi
-        ;;
-esac
+Installed-Size: {size}
+Depends: libc6 (>= {glibc}), libgcc-s1, ca-certificates, libpulse0, alsa-utils, fonts-noto-cjk, libpinyin15 (>= 2.8)
+Recommends: libsdl2-2.0-0
+Description: Native Rust Kimi Remote Control client for CardputerZero
+ Draws directly to the internal RGB565 framebuffer, with keyboard input,
+ official device-code login and streamed session updates.
 """)
         for path in stage.rglob("*"):
-            path.chmod(0o755 if path.is_dir() or path == stage / "usr/bin/kimi-remote" else 0o644)
-        (share / "compositor/autostart").chmod(0o755)
-        for name_in_control in ("postinst", "prerm"):
-            (stage / "DEBIAN" / name_in_control).chmod(0o755)
-        built = temp / name
-        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", "-Zxz", str(stage), str(built)], check=True)
+            if path.is_dir():
+                path.chmod(0o755)
+        stage.chmod(0o755)
+        packed = Path(temp) / name
+        env = dict(os.environ, SOURCE_DATE_EPOCH=os.environ.get("SOURCE_DATE_EPOCH", "0"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", "-Zxz", str(stage), str(packed)],
+                       check=True, env=env)
         destination = output / name
-        shutil.copyfile(built, destination)
-        print(f"Package: {destination}")
-        print(f"SHA256: {hashlib.sha256(destination.read_bytes()).hexdigest()}")
+        shutil.copyfile(packed, destination)
+        print(f"{destination}\nSHA256 {hashlib.sha256(destination.read_bytes()).hexdigest()}")
         return destination
 
 
-def main():
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--maintainer", default=MAINTAINER)
     args = parser.parse_args()
     build_package(args.output, args.maintainer)
-
-
-if __name__ == "__main__":
-    main()

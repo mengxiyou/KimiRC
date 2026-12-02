@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
-from device_smoke import startup_page_visible, has_page_pixels, logo_pixels
+from reference_device_smoke import startup_page_visible, has_page_pixels, logo_pixels
 from app_info import startup_image
 temporary = tempfile.TemporaryDirectory()
 for kind in ("CONFIG", "DATA", "CACHE"):
@@ -63,7 +63,7 @@ def check_handoff(window, expected_page):
     pixels = Gdk.pixbuf_get_from_window(window.client.get_window(), 0, 0, 320, 170)
     assert pixels.get_n_channels() == 3 and pixels.get_rowstride() == 960
     ppm = b"P6\n320 170\n255\n" + pixels.get_pixels()
-    with patch("device_smoke.subprocess.check_output", return_value=ppm):
+    with patch("reference_device_smoke.subprocess.check_output", return_value=ppm):
         assert has_page_pixels({}, "demo", home=True), "Expected a painted 320×170 page"
         assert startup_page_visible({}, "demo", log) == (expected_page == "devices")
         assert startup_page_visible({}, "connection", log) == (expected_page == "login")

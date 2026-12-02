@@ -1,6 +1,6 @@
 # 协议、依赖与验证范围
 
-KimiRC 使用 GTK3/PyGObject 原生控件，不包含浏览器。网络在独立 asyncio 线程，GTK 在主线程处理合并后的状态。队列、历史、帧、正文及请求均有容量上限；退出取消后台任务。
+KimiRC 1.1.0 的 Rust 主线程绘制界面，Tokio 后台线程处理合并后的会话状态。请求队列、正文、历史、帧和音频均有容量上限。退出时取消本次连接任务。
 
 ## 官方接口
 
@@ -8,18 +8,20 @@ KimiRC 使用 GTK3/PyGObject 原生控件，不包含浏览器。网络在独立
 - 公网远控：`code-rc.kimi.com`，账号交换 Cookie 后读取设备、会话和远端目录。
 - 会话：官方 REST 与 WebSocket，支持历史读取、流式回复、创建/删除、模型与权限配置、中断及单次审批。
 
+续聊使用当前会话的 `POST /sessions/<id>/prompts`。客户端核对回执中的 `prompt_id` 和 `status`。收到 `running`、`queued` 或 `blocked` 时显示对应提示，返回最新消息并接收原订阅上的后续回复。`failed`、未知状态或标识不符会保留草稿。每次主动发送只提交一次。[2.4.1 回执定义](https://github.com/MoonshotAI/kimi-code/blob/2c73f3f50af4fa7f2540ca0d2e33b07a1408e3a7/packages/kap-server/src/protocol/rest-prompt.ts) · [2.5.2 回执定义](https://github.com/MoonshotAI/kimi-code/blob/eb2035f3cad57cc12d4d5082ec626f7f0ea5f651/packages/kap-server/src/protocol/rest-prompt.ts)
+
 参考 [MoonshotAI/kimi-code](https://github.com/MoonshotAI/kimi-code) 的固定提交，完整文件列表见 `upstream.lock.json`。Kimi Code 2.4.1 使用 transcript reset/ops，2.5.2 使用 turns/item 增量；两者都称 protocol 2。部分 2.5 服务端的 `server_hello` 只有通用 capabilities，未带旧的 transcript 标志，但仍要求 `subscribe_v2.payload.transcript`；另有较早服务端不发送 `server_hello`，直接接受扁平 `subscribe` 并返回 `response`。客户端按握手结果选择路径，收到明确 `invalid subscribe_v2 payload` 后在同一连接回退一次；malformed ping 不得被当作本地格式异常。未知结构和未同步状态禁止业务写入。
 
-历史 REST 仅提供阅读内容，不恢复旧审批或建立虚假的可写状态。系统事件从阅读界面过滤；按稳定条目标识合并历史与增量。写请求必须由用户操作触发，失败不自动重发。已有会话配置只提交实际变化，并读回检查。
+Kimi Code 2.7.2 接受扁平订阅。订阅确认后，服务端约每 10 秒发一次 `{"type":"ping"}`，客户端直接回 `{"type":"pong"}`。带 `payload.nonce` 的协议仍要求原样回传 nonce。较早服务通过 `GET /sessions/{id}/status` 返回 `busy`；2.7.2 在 `GET /sessions/{id}` 返回会话标识与 `activity`。客户端核对标识后，将 `turn`、`background` 视为工作中，`idle` 视为已停止。[2.7.2 心跳实现](https://github.com/MoonshotAI/kimi-code/blob/56145f849caa305d42acd09b67fb65d11146f887/packages/kap-server/src/protocol/ws-control.ts) · [2.7.2 会话路由](https://github.com/MoonshotAI/kimi-code/blob/56145f849caa305d42acd09b67fb65d11146f887/packages/kap-server/src/routes/sessions.ts)
 
-这些接口并非稳定的第三方 SDK 合同。真实账号只读验证覆盖 transcript 会话和历史；另一代协议主要由合成 HTTP/WebSocket 测试覆盖。自动测试不会向真实会话发送消息、删除会话或批准操作。
+已打开的会话在发送后、运行事件转静或任务结束时，可以重新读取最近两轮，将遗漏的回复合并到原列表。较晚返回的历史页保留请求期间收到的新流式正文。读取失败会退避重试，向前翻页仍使用原来的游标。历史 REST 仅提供阅读内容，审批与可写状态来自实时订阅。写请求由用户操作触发，每次只提交一次。已有会话配置只提交实际变化，并读回检查。
+
+这些接口属于官方产品内部协议。1.x 的真实账号只读验证覆盖 transcript 会话和历史。对 2.7.2 的续聊验证使用官方服务程序、隔离会话与合成模型，覆盖正常回复、跨心跳等待、遗漏增量和结束事件的情形。
 
 ## 依赖
 
-Python 3.11+、GTK3/PyGObject、aiohttp、qrcode、Noto CJK、libpinyin ABI 15、labwc、udev 和 libc。通过 Debian/Ubuntu 系统包安装，不在本仓库复制第三方库或词库；第三方组件遵循各自许可证。
-
-设备宿主以普通用户运行，使用应用范围的 compositor 和透明鼠标主题，不修改全局 udev 或远程桌面。`native/input_seat.c` 使该 compositor 接入已分配给内置键盘的席位。包以 ARM64 为目标，Windows/WSL 构建使用交叉编译器。
+Cargo.lock 固定网络、TLS、QR、字体和编解码依赖。设备使用 glibc、系统 CA、Noto CJK、libpinyin ABI 15，以及 libpulse-simple 或 ALSA 音频设备。桌面入口按需载入 SDL2。ARM64 包在构建时核对 ELF 实际引用的 glibc 版本，并随包提供第三方许可。Python 与 Pillow 用于构建字模、打包和离线测试。
 
 ## 检查
 
-`bash scripts/dev.sh test` 执行单元、模拟协议和包检查；`bash scripts/dev.sh smoke` 检查原生 GTK、键盘、两语言两主题及 320×170 布局。`scripts/device_smoke.py` 在设备上使用隔离合成资料，检查内屏、evdev 通路和退出后启动器恢复；自动注入不能替代用户手按体验。
+`bash scripts/dev.sh test` 执行 Rust 双协议、读写保护、参考回归和安装包检查。`bash scripts/dev.sh smoke` 检查内屏文件、物理格式按键事件及 SDL 窗口。Linux 上可给 `tests/smoke_rust.py` 加 `--isolated` 验证网络一直未返回时的交互。真实内屏的隔离演示入口是 `scripts/device_smoke.py`。
